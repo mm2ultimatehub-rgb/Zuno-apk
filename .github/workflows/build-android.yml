@@ -124,7 +124,7 @@ jobs:
           "$APKSIGNER" verify --verbose --print-certs "$APK"
           BADGING="$("$AAPT" dump badging "$APK")"
           PACKAGE_LINE="$(printf '%s\n' "$BADGING" | grep -m1 '^package:')"
-          PACKAGE_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -E "s/.*name='([^']+)'.*/\\1/")"
+          PACKAGE_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -E "s/^package: name='([^']+)'.*/\\1/")"
           APK_VERSION_CODE="$(printf '%s\n' "$PACKAGE_LINE" | sed -E "s/.*versionCode='([^']+)'.*/\\1/")"
           APK_VERSION_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -E "s/.*versionName='([^']+)'.*/\\1/")"
           EXPECTED_CODE="$((1000 + GITHUB_RUN_NUMBER))"
