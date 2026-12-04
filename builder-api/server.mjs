@@ -49,7 +49,7 @@ try {
 app.disable("x-powered-by");
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  const allowed = (process.env.ALLOWED_ORIGINS || "*").split(",").map(v => v.trim()).filter(Boolean);
+  const allowed = (process.env.ALLOWED_ORIGINS || "https://mm2ultimatehub-rgb.github.io").split(",").map(v => v.trim()).filter(Boolean);
   if (!origin || allowed.includes("*") || allowed.includes(origin)) {
     res.setHeader("Access-Control-Allow-Origin", allowed.includes("*") ? "*" : (origin || "*"));
   }
@@ -135,7 +135,7 @@ function run(command, args, options = {}) {
 
 function extractZip(zipPath, destination) {
   return new Promise((resolve, reject) => {
-    yauzl.open(zipPath, { lazyEntries: true, decodeStrings: true, autoClose: true }, (openError, zip) => {
+    yauzl.open(zipPath, { lazyEntries: true, decodeStrings: true, autoClose: true, validateEntrySizes: true, strictFileNames: true }, (openError, zip) => {
       if (openError) return reject(openError);
       let count = 0;
       let expanded = 0;
