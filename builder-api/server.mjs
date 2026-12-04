@@ -8,6 +8,7 @@ import { pipeline } from "node:stream/promises";
 import express from "express";
 import multer from "multer";
 import yauzl from "yauzl";
+import { extractApkSignerFingerprint, extractKeystoreFingerprint, parseApkMetadata } from "./verification.mjs";
 
 const app = express();
 const PORT = Number(process.env.PORT || 10000);
@@ -358,17 +359,16 @@ async function buildJob(job) {
       const signerReport = await run(signer, ["verify", "--verbose", "--print-certs", apkPath], {
         cwd: workDir, onOutput: value => appendLog(job, value)
       });
-      const apkCert = (signerReport.match(/Signer #1 certificate SHA-256 digest:\\s*([a-f0-9:]+)/i) || [])[1];
+      const apkCert = extractApkSignerFingerprint(signerReport);
       const keyReport = await run("keytool", ["-list", "-v", "-keystore",
         path.join(workDir, "android", "app", "zuno-release.keystore"),
-        "-alias", process.env.ZUNO_KEY_ALIAS, "-storepass", process.env.ZUNO_KEYSTORE_PASSWORD], { cwd: workDir });
-      const keyCert = (keyReport.match(/SHA256:\\s*([a-f0-9:]+)/i) || [])[1];
-      const normalize = value => String(value || "").replace(/:/g, "").toLowerCase();
-      if (!apkCert || !keyCert || normalize(apkCert) !== normalize(keyCert)) {
+        "-alias", process.env.ZUNO_KEY_ALIAS, "-storepass:env", "ZUNO_KEYSTORE_PASSWORD"], { cwd: workDir });
+      const keyCert = extractKeystoreFingerprint(keyReport);
+      if (!apkCert || !keyCert || apkCert !== keyCert) {
         throw new Error("Üretilen APK imza sertifikası sunucudaki release keystore ile eşleşmiyor.");
       }
       const previousSigner = signerByPackage.get(job.packageName);
-      const currentSigner = normalize(apkCert);
+      const currentSigner = apkCert;
       if (previousSigner && previousSigner !== currentSigner) {
         throw new Error("Bu package ID için önceki Release APK farklı bir sertifikayla imzalanmış. Güncelleme uyumluluğu için eski keystore kullanılmalı.");
       }
@@ -378,14 +378,13 @@ async function buildJob(job) {
       await run(signer, ["verify", apkPath], { cwd: workDir });
     }
     const badging = await run(aapt, ["dump", "badging", apkPath], { cwd: workDir });
-    const packageLine = badging.split(/\\r?\\n/).find(line => line.startsWith("package:")) || "";
-    const actualPackage = (packageLine.match(/name='([^']+)'/) || [])[1];
-    const actualVersionCode = Number((packageLine.match(/versionCode='([^']+)'/) || [])[1]);
-    const actualVersionName = (packageLine.match(/versionName='([^']+)'/) || [])[1];
-    if (actualPackage !== job.packageName || actualVersionCode !== job.versionCode || actualVersionName !== job.versionName) {
+    const actualMetadata = parseApkMetadata(badging);
+    if (actualMetadata.packageName !== job.packageName ||
+        actualMetadata.versionCode !== job.versionCode ||
+        actualMetadata.versionName !== job.versionName) {
       throw new Error("APK metadata beklenen package/version değerleriyle eşleşmiyor. Beklenen " +
         job.packageName + " " + job.versionName + " (" + job.versionCode + "), alınan " +
-        actualPackage + " " + actualVersionName + " (" + actualVersionCode + ").");
+        actualMetadata.packageName + " " + actualMetadata.versionName + " (" + actualMetadata.versionCode + ").");
     }
     appendLog(job, "Paket kimliği ve versionName/versionCode doğrulandı.\\n");
     const outputPath = path.join(OUTPUT_DIR, job.id + ".apk");
