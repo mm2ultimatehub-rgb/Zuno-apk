@@ -33,5 +33,7 @@ jobs:
         run: npm install --prefix builder-api --no-audit --no-fund
       - name: Check server JavaScript syntax
         run: npm --prefix builder-api run check
+      - name: Test APK metadata and signer parsing
+        run: npm --prefix builder-api test
       - name: Audit production dependencies
         run: npm --prefix builder-api audit --omit=dev --audit-level=high
