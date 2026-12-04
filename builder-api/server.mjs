@@ -3,7 +3,6 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { pipeline } from "node:stream/promises";
 import express from "express";
@@ -323,6 +322,7 @@ async function buildJob(job) {
 
     const gradleTask = job.profile === "release" ? "assembleRelease" : "assembleDebug";
     appendLog(job, "Android " + job.profile.toUpperCase() + " APK derleniyor...\n");
+    await fsp.chmod(path.join(workDir, "android", "gradlew"), 0o755);
     await run("./gradlew", ["--no-daemon", gradleTask], {
       cwd: path.join(workDir, "android"),
       timeoutMs: BUILD_TIMEOUT_MS,
