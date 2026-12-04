@@ -7,7 +7,7 @@ This service converts a ZIP exported from the ZUNO workspace into a native Capac
 - Node.js 22, Java 17, Android SDK platform 35 / build-tools 35.0.0.
 - Dockerfile: `builder-api/Dockerfile`.
 - Set `BUILD_API_KEY` to a long random bearer token.
-- Set `ALLOWED_ORIGINS` to the GitHub Pages origin, for example `https://mm2ultimatehub-rgb.github.io`.
+- By default, CORS allows only `https://mm2ultimatehub-rgb.github.io`. Set `ALLOWED_ORIGINS` to a comma-separated exact allowlist when deploying elsewhere (for a Capacitor Android WebView, include `https://localhost` if that is its origin). Avoid `*` in production.
 - Set `BUILD_DATA_DIR` to a persistent disk path in production. The default temporary directory is ephemeral.
 
 ## Release signing
