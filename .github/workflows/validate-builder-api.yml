@@ -1,0 +1,35 @@
+name: Validate ZUNO Builder API
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "builder-api/**"
+      - "index.html"
+      - ".github/workflows/validate-builder-api.yml"
+  pull_request:
+    paths:
+      - "builder-api/**"
+      - "index.html"
+      - ".github/workflows/validate-builder-api.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Validate package metadata
+        run: node -e "JSON.parse(require('node:fs').readFileSync('builder-api/package.json','utf8')); console.log('builder-api/package.json is valid JSON')"
+      - name: Install API dependencies
+        run: npm install --prefix builder-api --no-audit --no-fund
+      - name: Check server JavaScript syntax
+        run: npm --prefix builder-api run check
