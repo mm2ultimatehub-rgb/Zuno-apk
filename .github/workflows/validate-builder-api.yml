@@ -37,3 +37,30 @@ jobs:
         run: npm --prefix builder-api test
       - name: Audit production dependencies
         run: npm --prefix builder-api audit --omit=dev --audit-level=high
+
+  container-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Build Android builder container
+        run: docker build --pull -f builder-api/Dockerfile -t zuno-apk-builder:ci .
+      - name: Start API and verify health endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name zuno-builder-smoke -p 10000:10000 \
+            -e BUILD_API_KEY=ci-smoke-test-key \
+            -e BUILD_DATA_DIR=/tmp/zuno-builder \
+            zuno-apk-builder:ci
+          trap 'docker rm -f zuno-builder-smoke >/dev/null 2>&1 || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:10000/health -o /tmp/zuno-health.json; then
+              break
+            fi
+            sleep 2
+          done
+          node -e "const r=require('/tmp/zuno-health.json'); if(!r.ok || r.service!=='zuno-apk-builder') process.exit(1); console.log(r)"
+          status=$(curl -sS -o /tmp/zuno-unauth.json -w "%{http_code}" \
+            -X POST http://127.0.0.1:10000/api/builds)
+          test "$status" = "401"
