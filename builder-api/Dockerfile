@@ -24,6 +24,7 @@ WORKDIR /app
 COPY builder-api/package.json ./package.json
 RUN npm install --omit=dev --no-audit --no-fund
 COPY builder-api/server.mjs ./server.mjs
+COPY builder-api/verification.mjs ./verification.mjs
 
 ENV PORT=10000
 EXPOSE 10000
