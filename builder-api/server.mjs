@@ -25,15 +25,21 @@ const BUILD_TIMEOUT_MS = 25 * 60 * 1000;
 const jobs = new Map();
 const queue = [];
 const lastVersionByPackage = new Map();
+const signerByPackage = new Map();
 let workerRunning = false;
 
 await fsp.mkdir(UPLOAD_DIR, { recursive: true });
 await fsp.mkdir(OUTPUT_DIR, { recursive: true });
 try {
   const savedVersions = JSON.parse(await fsp.readFile(VERSION_FILE, "utf8"));
-  for (const [packageName, versionCode] of Object.entries(savedVersions)) {
-    if (safeProjectId(packageName) && Number.isSafeInteger(versionCode) && versionCode > 0) {
+  for (const [packageName, saved] of Object.entries(savedVersions)) {
+    if (!safeProjectId(packageName)) continue;
+    const versionCode = typeof saved === "number" ? saved : saved?.versionCode;
+    if (Number.isSafeInteger(versionCode) && versionCode > 0) {
       lastVersionByPackage.set(packageName, versionCode);
+    }
+    if (typeof saved?.certificateSha256 === "string" && /^[a-f0-9]{64}$/i.test(saved.certificateSha256)) {
+      signerByPackage.set(packageName, saved.certificateSha256.toLowerCase());
     }
   }
 } catch (error) {
@@ -361,7 +367,13 @@ async function buildJob(job) {
       if (!apkCert || !keyCert || normalize(apkCert) !== normalize(keyCert)) {
         throw new Error("Üretilen APK imza sertifikası sunucudaki release keystore ile eşleşmiyor.");
       }
-      appendLog(job, "Release APK sertifikası yapılandırılmış keystore ile eşleşti.\\n");
+      const previousSigner = signerByPackage.get(job.packageName);
+      const currentSigner = normalize(apkCert);
+      if (previousSigner && previousSigner !== currentSigner) {
+        throw new Error("Bu package ID için önceki Release APK farklı bir sertifikayla imzalanmış. Güncelleme uyumluluğu için eski keystore kullanılmalı.");
+      }
+      job.certificateSha256 = currentSigner;
+      appendLog(job, "Release APK sertifikası yapılandırılmış keystore ve önceki proje sürümüyle eşleşti.");
     } else {
       await run(signer, ["verify", apkPath], { cwd: workDir });
     }
@@ -385,18 +397,41 @@ async function buildJob(job) {
       stream.on("error", reject);
       stream.on("end", () => resolve(hash.digest("hex")));
     });
+    const previousVersion = lastVersionByPackage.get(job.packageName);
+    const previousSigner = signerByPackage.get(job.packageName);
+    lastVersionByPackage.set(job.packageName, job.versionCode);
+    if (job.profile === "release" && job.certificateSha256) {
+      signerByPackage.set(job.packageName, job.certificateSha256);
+    }
+    const versionState = {};
+    for (const [packageName, versionCode] of lastVersionByPackage) {
+      versionState[packageName] = {
+        versionCode,
+        ...(signerByPackage.has(packageName) ? { certificateSha256: signerByPackage.get(packageName) } : {})
+      };
+    }
+    try {
+      const tempVersionFile = VERSION_FILE + ".tmp";
+      await fsp.writeFile(tempVersionFile, JSON.stringify(versionState, null, 2), { mode: 0o600 });
+      await fsp.rename(tempVersionFile, VERSION_FILE);
+    } catch (error) {
+      if (previousVersion === undefined) lastVersionByPackage.delete(job.packageName);
+      else lastVersionByPackage.set(job.packageName, previousVersion);
+      if (previousSigner === undefined) signerByPackage.delete(job.packageName);
+      else signerByPackage.set(job.packageName, previousSigner);
+      throw error;
+    }
     job.outputPath = outputPath;
     job.sha256 = digest;
     job.fileName = job.appName.replace(/[^a-zA-Z0-9._-]+/g, "-") + "-" + job.versionName + ".apk";
     job.status = "succeeded";
     job.completedAt = Date.now();
     appendLog(job, "\nAPK başarıyla üretildi. SHA-256: " + digest + "\n");
-    lastVersionByPackage.set(job.packageName, job.versionCode);
-    const serializedVersions = JSON.stringify(Object.fromEntries(lastVersionByPackage), null, 2);
-    const tempVersionFile = VERSION_FILE + ".tmp";
-    await fsp.writeFile(tempVersionFile, serializedVersions, { mode: 0o600 });
-    await fsp.rename(tempVersionFile, VERSION_FILE);
   } catch (error) {
+    if (job.outputPath) {
+      await fsp.rm(job.outputPath, { force: true }).catch(() => {});
+      delete job.outputPath;
+    }
     job.status = "failed";
     job.completedAt = Date.now();
     appendLog(job, "\nBUILD FAILED: " + (error?.stack || error?.message || String(error)) + "\n");
