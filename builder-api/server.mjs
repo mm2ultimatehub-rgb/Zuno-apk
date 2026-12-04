@@ -390,6 +390,7 @@ async function buildJob(job) {
     appendLog(job, "Paket kimliği ve versionName/versionCode doğrulandı.\\n");
     const outputPath = path.join(OUTPUT_DIR, job.id + ".apk");
     await fsp.copyFile(apkPath, outputPath);
+    job.outputPath = outputPath;
     const digest = await new Promise((resolve, reject) => {
       const hash = crypto.createHash("sha256");
       const stream = fs.createReadStream(outputPath);
