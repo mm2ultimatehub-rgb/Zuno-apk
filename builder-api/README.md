@@ -1,0 +1,45 @@
+# ZUNO APK Builder API
+
+This service converts a ZIP exported from the ZUNO workspace into a native Capacitor Android APK. It is separate from the existing workflow that packages the ZUNO workspace itself.
+
+## Runtime
+
+- Node.js 20, Java 21, Android SDK platform 35 / build-tools 35.0.0.
+- Dockerfile: `builder-api/Dockerfile`.
+- Set `BUILD_API_KEY` to a long random bearer token.
+- Set `ALLOWED_ORIGINS` to the GitHub Pages origin, for example `https://mm2ultimatehub-rgb.github.io`.
+- Set `BUILD_DATA_DIR` to a persistent disk path in production. The default temporary directory is ephemeral.
+
+## Release signing
+
+For Release builds, set all four environment variables using the same keystore and certificate used by the installed ZUNO APK:
+
+- `ZUNO_KEYSTORE_BASE64`
+- `ZUNO_KEYSTORE_PASSWORD`
+- `ZUNO_KEY_ALIAS`
+- `ZUNO_KEY_PASSWORD`
+
+Copy these values securely from the existing GitHub Actions secrets into the service's secret environment settings. Do not commit them, put them in the browser, or paste them into chat. A missing signing configuration rejects Release requests. Debug builds use the generated debug certificate and cannot update a Release-signed installation.
+
+## API
+
+All endpoints except `GET /health` require `Authorization: Bearer <BUILD_API_KEY>`.
+
+### Submit
+
+Send multipart form data to `POST /api/builds`:
+
+- `projectZip`: ZIP archive exported by ZUNO.
+- `appName`
+- `packageName`
+- `versionName`
+- `versionCode`
+- `profile`: `debug` or `release`.
+
+A successful request returns HTTP 202 with a build ID. Poll `GET /api/builds/:id` until status is `succeeded` or `failed`. Download a successful APK from `GET /api/builds/:id/apk`.
+
+ZIP extraction rejects absolute paths, parent traversal, symlinks, oversized archives and excessive file counts. Uploaded projects are treated as untrusted web content and run inside Android WebView; do not use this service for unknown or malicious source.
+
+## Operational limits
+
+The initial implementation stores build jobs and artifacts in process memory / local disk and runs one build at a time. A process restart loses in-progress job state and ephemeral files. For reliable production usage, deploy with a persistent disk, sufficient memory for Gradle (recommended 4 GB or more), and restrict CORS to the exact app origin. Render's free instance is not suitable for Android Gradle builds. Set a paid plan only after reviewing its current price in Render.
