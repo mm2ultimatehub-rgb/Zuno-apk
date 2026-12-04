@@ -1,0 +1,472 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
+import { pipeline } from "node:stream/promises";
+import express from "express";
+import multer from "multer";
+import yauzl from "yauzl";
+
+const app = express();
+const PORT = Number(process.env.PORT || 10000);
+const API_KEY = process.env.BUILD_API_KEY || "";
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = process.env.BUILD_DATA_DIR || path.join(os.tmpdir(), "zuno-builder");
+const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
+const OUTPUT_DIR = path.join(DATA_DIR, "outputs");
+const MAX_UPLOAD_BYTES = 40 * 1024 * 1024;
+const MAX_EXPANDED_BYTES = 160 * 1024 * 1024;
+const MAX_FILES = 2000;
+const MAX_QUEUE = 3;
+const JOB_TTL_MS = 6 * 60 * 60 * 1000;
+const BUILD_TIMEOUT_MS = 25 * 60 * 1000;
+const jobs = new Map();
+const queue = [];
+const lastVersionByPackage = new Map();
+let workerRunning = false;
+
+await fsp.mkdir(UPLOAD_DIR, { recursive: true });
+await fsp.mkdir(OUTPUT_DIR, { recursive: true });
+
+app.disable("x-powered-by");
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  const allowed = (process.env.ALLOWED_ORIGINS || "*").split(",").map(v => v.trim()).filter(Boolean);
+  if (!origin || allowed.includes("*") || allowed.includes(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", allowed.includes("*") ? "*" : (origin || "*"));
+  }
+  res.setHeader("Vary", "Origin");
+  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Authorization,Content-Type");
+  res.setHeader("Access-Control-Max-Age", "600");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (req.method === "OPTIONS") return res.status(204).end();
+  next();
+});
+app.use(express.json({ limit: "32kb" }));
+
+const upload = multer({
+  dest: UPLOAD_DIR,
+  limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 8, fieldSize: 4096 }
+});
+
+function authorized(req) {
+  if (!API_KEY) return false;
+  const header = req.headers.authorization || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  const a = Buffer.from(token);
+  const b = Buffer.from(API_KEY);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function requireAuth(req, res, next) {
+  if (!authorized(req)) return res.status(401).json({ error: "Geçersiz veya eksik Build API anahtarı." });
+  next();
+}
+
+function safeProjectId(value) {
+  return typeof value === "string" && /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/.test(value) && value.length <= 180;
+}
+
+function safeVersionName(value) {
+  return typeof value === "string" && /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$/.test(value);
+}
+
+function appendLog(job, text) {
+  const secrets = [
+    process.env.ZUNO_KEYSTORE_PASSWORD,
+    process.env.ZUNO_KEY_PASSWORD,
+    process.env.ZUNO_KEYSTORE_BASE64
+  ].filter(Boolean);
+  let clean = String(text);
+  for (const secret of secrets) clean = clean.split(secret).join("[redacted]");
+  job.logs = (job.logs + clean).slice(-24000);
+  job.updatedAt = Date.now();
+}
+
+function run(command, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      env: { ...process.env, CI: "1", ...(options.env || {}) },
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let output = "";
+    const add = chunk => {
+      const value = chunk.toString();
+      output = (output + value).slice(-24000);
+      if (options.onOutput) options.onOutput(value);
+    };
+    child.stdout.on("data", add);
+    child.stderr.on("data", add);
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      setTimeout(() => child.kill("SIGKILL"), 5000).unref();
+    }, options.timeoutMs || BUILD_TIMEOUT_MS);
+    child.once("error", error => {
+      clearTimeout(timer);
+      reject(Object.assign(error, { output }));
+    });
+    child.once("close", code => {
+      clearTimeout(timer);
+      if (code === 0) resolve(output);
+      else reject(new Error(command + " exited with code " + code + "\n" + output));
+    });
+  });
+}
+
+function extractZip(zipPath, destination) {
+  return new Promise((resolve, reject) => {
+    yauzl.open(zipPath, { lazyEntries: true, decodeStrings: true, autoClose: true }, (openError, zip) => {
+      if (openError) return reject(openError);
+      let count = 0;
+      let expanded = 0;
+      let failed = false;
+      const fail = error => {
+        if (failed) return;
+        failed = true;
+        try { zip.close(); } catch {}
+        reject(error);
+      };
+      zip.on("error", fail);
+      zip.on("end", () => { if (!failed) resolve({ count, expanded }); });
+      zip.on("entry", entry => {
+        if (failed) return;
+        const rawName = String(entry.fileName || "");
+        const normalized = rawName.replace(/\\/g, "/");
+        const parts = normalized.split("/");
+        const mode = (entry.externalFileAttributes >>> 16) & 0xffff;
+        const fileType = mode & 0o170000;
+        if (!normalized || normalized.startsWith("/") || /^[a-zA-Z]:/.test(normalized) ||
+            parts.some(part => part === "..") || fileType === 0o120000) {
+          return fail(new Error("ZIP içinde güvenli olmayan yol veya symlink bulundu: " + rawName));
+        }
+        if (parts.some(part => part === ".git" || part === "node_modules")) {
+          zip.readEntry();
+          return;
+        }
+        if (normalized.endsWith("/")) {
+          fsp.mkdir(path.join(destination, ...parts.filter(Boolean)), { recursive: true })
+            .then(() => zip.readEntry()).catch(fail);
+          return;
+        }
+        count += 1;
+        expanded += Number(entry.uncompressedSize || 0);
+        if (count > MAX_FILES) return fail(new Error("ZIP en fazla " + MAX_FILES + " dosya içerebilir."));
+        if (expanded > MAX_EXPANDED_BYTES) return fail(new Error("ZIP açılmış boyutu 160 MB sınırını aşıyor."));
+        const target = path.resolve(destination, ...parts);
+        const base = path.resolve(destination) + path.sep;
+        if (!target.startsWith(base)) return fail(new Error("ZIP hedef klasörünün dışına çıkmaya çalıştı."));
+        fsp.mkdir(path.dirname(target), { recursive: true }).then(() => {
+          zip.openReadStream(entry, (streamError, readStream) => {
+            if (streamError) return fail(streamError);
+            pipeline(readStream, fs.createWriteStream(target, { flags: "wx", mode: 0o600 }))
+              .then(() => zip.readEntry()).catch(fail);
+          });
+        }).catch(fail);
+      });
+      zip.readEntry();
+    });
+  });
+}
+
+async function findProjectRoot(extracted) {
+  try {
+    await fsp.access(path.join(extracted, "index.html"));
+    return extracted;
+  } catch {}
+  const entries = await fsp.readdir(extracted, { withFileTypes: true });
+  const dirs = entries.filter(item => item.isDirectory() && !item.name.startsWith("."));
+  const files = entries.filter(item => item.isFile());
+  if (dirs.length === 1 && files.length === 0) {
+    const candidate = path.join(extracted, dirs[0].name);
+    try {
+      await fsp.access(path.join(candidate, "index.html"));
+      return candidate;
+    } catch {}
+  }
+  const html = files.find(item => /\.html?$/i.test(item.name));
+  if (html && !files.some(item => item.name.toLowerCase() === "index.html")) {
+    await fsp.copyFile(path.join(extracted, html.name), path.join(extracted, "index.html"));
+  }
+  return extracted;
+}
+
+async function copyWebFiles(source, target) {
+  const ignored = new Set([".git", "node_modules", "android", "ios", "dist", "build", ".DS_Store", "__MACOSX"]);
+  let copied = 0;
+  async function walk(from, to) {
+    const entries = await fsp.readdir(from, { withFileTypes: true });
+    for (const entry of entries) {
+      if (ignored.has(entry.name) || entry.name === "zuno-project.json") continue;
+      const src = path.join(from, entry.name);
+      const dst = path.join(to, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        await fsp.mkdir(dst, { recursive: true });
+        await walk(src, dst);
+      } else if (entry.isFile()) {
+        await fsp.mkdir(path.dirname(dst), { recursive: true });
+        await fsp.copyFile(src, dst);
+        copied += 1;
+      }
+    }
+  }
+  await walk(source, target);
+  if (copied === 0) throw new Error("ZIP içinde derlenebilir web dosyası bulunamadı.");
+  try { await fsp.access(path.join(target, "index.html")); }
+  catch {
+    await fsp.writeFile(path.join(target, "index.html"),
+      "<!doctype html><html lang=\"tr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>ZUNO Project</title></head><body><main><h1>ZUNO Project</h1><p>index.html bulunamadı. Proje giriş ekranını index.html olarak ekle.</p></main></body></html>");
+  }
+  return copied;
+}
+
+function signingConfigured() {
+  return Boolean(process.env.ZUNO_KEYSTORE_BASE64 && process.env.ZUNO_KEYSTORE_PASSWORD &&
+    process.env.ZUNO_KEY_ALIAS && process.env.ZUNO_KEY_PASSWORD);
+}
+
+async function configureGradle(workDir, profile, versionName, versionCode) {
+  const gradlePath = path.join(workDir, "android", "app", "build.gradle");
+  let gradle = await fsp.readFile(gradlePath, "utf8");
+  if (!/versionCode\s+\d+/.test(gradle) || !/versionName\s+["'][^"']+["']/.test(gradle)) {
+    throw new Error("Capacitor Android template versionCode/versionName alanları bulunamadı.");
+  }
+  gradle = gradle.replace(/versionCode\s+\d+/, "versionCode " + versionCode);
+  gradle = gradle.replace(/versionName\s+["'][^"']+["']/, 'versionName "' + versionName + '"');
+
+  if (profile === "release") {
+    const config = [
+      "signingConfigs {",
+      "    zunoRelease {",
+      '        storeFile file("zuno-release.keystore")',
+      '        storePassword System.getenv("ZUNO_KEYSTORE_PASSWORD")',
+      '        keyAlias System.getenv("ZUNO_KEY_ALIAS")',
+      '        keyPassword System.getenv("ZUNO_KEY_PASSWORD")',
+      "    }",
+      "}"
+    ].join("\n");
+    if (!gradle.includes("zunoRelease")) {
+      if (!/android\s*\{/.test(gradle)) throw new Error("Android Gradle yapılandırması bulunamadı.");
+      gradle = gradle.replace(/android\s*\{/, match => match + "\n    " + config.replace(/\n/g, "\n    ") + "\n");
+      if (!/buildTypes\s*\{\s*release\s*\{/.test(gradle)) {
+        throw new Error("Release buildType Gradle yapılandırması bulunamadı.");
+      }
+      gradle = gradle.replace(/(buildTypes\s*\{\s*release\s*\{)/, "$1\n            signingConfig signingConfigs.zunoRelease");
+    }
+  }
+  await fsp.writeFile(gradlePath, gradle);
+}
+
+async function buildJob(job) {
+  const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "zuno-build-"));
+  const extractDir = path.join(workDir, "source");
+  const webDir = path.join(workDir, "www");
+  try {
+    job.status = "running";
+    job.startedAt = Date.now();
+    appendLog(job, "ZIP güvenli biçimde açılıyor...\n");
+    await fsp.mkdir(extractDir, { recursive: true });
+    const stats = await extractZip(job.uploadPath, extractDir);
+    if (!stats.count) throw new Error("ZIP arşivi boş.");
+    const projectRoot = await findProjectRoot(extractDir);
+    await fsp.mkdir(webDir, { recursive: true });
+    const copied = await copyWebFiles(projectRoot, webDir);
+    appendLog(job, copied + " web dosyası Android uygulamasına hazırlanıyor.\n");
+
+    const packageJson = {
+      name: "zuno-generated-android-app",
+      version: "1.0.0",
+      private: true,
+      type: "module",
+      dependencies: {
+        "@capacitor/core": "7.4.0",
+        "@capacitor/android": "7.4.0"
+      },
+      devDependencies: { "@capacitor/cli": "7.4.0" }
+    };
+    await fsp.writeFile(path.join(workDir, "package.json"), JSON.stringify(packageJson, null, 2));
+    await fsp.writeFile(path.join(workDir, "capacitor.config.json"), JSON.stringify({
+      appId: job.packageName,
+      appName: job.appName,
+      webDir: "www",
+      bundledWebRuntime: false
+    }, null, 2));
+
+    appendLog(job, "Capacitor bağımlılıkları kuruluyor...\n");
+    await run("npm", ["install", "--no-audit", "--no-fund"], {
+      cwd: workDir, onOutput: value => appendLog(job, value)
+    });
+    appendLog(job, "Android projesi oluşturuluyor...\n");
+    await run("npx", ["cap", "add", "android"], {
+      cwd: workDir, onOutput: value => appendLog(job, value)
+    });
+    await run("npx", ["cap", "sync", "android"], {
+      cwd: workDir, onOutput: value => appendLog(job, value)
+    });
+
+    if (job.profile === "release") {
+      if (!signingConfigured()) {
+        throw new Error("Release imzası yapılandırılmamış. Render Environment içinde ZUNO_KEYSTORE_BASE64, ZUNO_KEYSTORE_PASSWORD, ZUNO_KEY_ALIAS ve ZUNO_KEY_PASSWORD secrets değerlerini mevcut ZUNO release keystore ile aynı olacak şekilde tanımla. Sohbete veya kaynak koda ekleme.");
+      }
+      const keyPath = path.join(workDir, "android", "app", "zuno-release.keystore");
+      const keyBytes = Buffer.from(process.env.ZUNO_KEYSTORE_BASE64.replace(/\s/g, ""), "base64");
+      if (keyBytes.length < 128) throw new Error("ZUNO_KEYSTORE_BASE64 geçerli bir keystore gibi görünmüyor.");
+      await fsp.writeFile(keyPath, keyBytes, { mode: 0o600 });
+      await configureGradle(workDir, job.profile, job.versionName, job.versionCode);
+    } else {
+      await configureGradle(workDir, job.profile, job.versionName, job.versionCode);
+    }
+
+    const gradleTask = job.profile === "release" ? "assembleRelease" : "assembleDebug";
+    appendLog(job, "Android " + job.profile.toUpperCase() + " APK derleniyor...\n");
+    await run("./gradlew", ["--no-daemon", gradleTask], {
+      cwd: path.join(workDir, "android"),
+      timeoutMs: BUILD_TIMEOUT_MS,
+      env: { GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx1536m\\ -XX:MaxMetaspaceSize=512m\\ -Dfile.encoding=UTF-8" },
+      onOutput: value => appendLog(job, value)
+    });
+
+    const apkPath = path.join(workDir, "android", "app", "build", "outputs", "apk",
+      job.profile, job.profile === "release" ? "app-release.apk" : "app-debug.apk");
+    await fsp.access(apkPath);
+    if (job.profile === "release") {
+      const signer = path.join(process.env.ANDROID_HOME || "/opt/android-sdk", "build-tools",
+        process.env.ANDROID_BUILD_TOOLS_VERSION || "35.0.0", "apksigner");
+      await run(signer, ["verify", "--verbose", apkPath], { cwd: workDir, onOutput: value => appendLog(job, value) });
+    }
+    const outputPath = path.join(OUTPUT_DIR, job.id + ".apk");
+    await fsp.copyFile(apkPath, outputPath);
+    const digest = await new Promise((resolve, reject) => {
+      const hash = crypto.createHash("sha256");
+      const stream = fs.createReadStream(outputPath);
+      stream.on("data", chunk => hash.update(chunk));
+      stream.on("error", reject);
+      stream.on("end", () => resolve(hash.digest("hex")));
+    });
+    job.outputPath = outputPath;
+    job.sha256 = digest;
+    job.fileName = job.appName.replace(/[^a-zA-Z0-9._-]+/g, "-") + "-" + job.versionName + ".apk";
+    job.status = "succeeded";
+    job.completedAt = Date.now();
+    appendLog(job, "\nAPK başarıyla üretildi. SHA-256: " + digest + "\n");
+    lastVersionByPackage.set(job.packageName, job.versionCode);
+  } catch (error) {
+    job.status = "failed";
+    job.completedAt = Date.now();
+    appendLog(job, "\nBUILD FAILED: " + (error?.stack || error?.message || String(error)) + "\n");
+  } finally {
+    await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
+    await fsp.rm(job.uploadPath, { force: true }).catch(() => {});
+    job.updatedAt = Date.now();
+  }
+}
+
+async function runQueue() {
+  if (workerRunning) return;
+  workerRunning = true;
+  try {
+    while (queue.length) {
+      const job = queue.shift();
+      await buildJob(job);
+    }
+  } finally {
+    workerRunning = false;
+  }
+}
+
+app.get("/health", (_req, res) => {
+  res.json({
+    ok: true,
+    service: "zuno-apk-builder",
+    signingConfigured: signingConfigured(),
+    queueLength: queue.length,
+    active: workerRunning
+  });
+});
+
+app.post("/api/builds", requireAuth, upload.single("projectZip"), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: "projectZip alanında ZIP dosyası gönderilmeli." });
+    const packageName = String(req.body.packageName || "");
+    const appName = String(req.body.appName || "ZUNO Project").trim().slice(0, 70);
+    const versionName = String(req.body.versionName || "");
+    const versionCode = Number(req.body.versionCode);
+    const profile = String(req.body.profile || "release");
+    if (!safeProjectId(packageName)) throw new Error("Geçersiz Android package ID.");
+    if (!safeVersionName(versionName)) throw new Error("Geçersiz versionName.");
+    if (!Number.isSafeInteger(versionCode) || versionCode < 1 || versionCode > 2100000000) throw new Error("versionCode 1–2100000000 arasında tam sayı olmalı.");
+    if (!["debug", "release"].includes(profile)) throw new Error("Build profile yalnızca debug veya release olabilir.");
+    if (!appName) throw new Error("Uygulama adı boş olamaz.");
+    if (profile === "release" && !signingConfigured()) throw new Error("Release imzası sunucuda ayarlanmamış. Önce Render Environment secrets yapılandırılmalı.");
+    if (queue.length + (workerRunning ? 1 : 0) >= MAX_QUEUE) throw new Error("Build kuyruğu dolu. Birkaç dakika sonra tekrar dene.");
+    const previous = lastVersionByPackage.get(packageName);
+    if (previous && versionCode <= previous) throw new Error("Bu package ID için versionCode artırılmalı. Son kabul edilen değer: " + previous);
+    lastVersionByPackage.set(packageName, versionCode);
+
+    const id = crypto.randomUUID();
+    const uploadPath = req.file.path;
+    const job = {
+      id, packageName, appName, versionName, versionCode, profile,
+      uploadPath, status: "queued", logs: "Build işi kuyruğa alındı.\n",
+      createdAt: Date.now(), updatedAt: Date.now()
+    };
+    jobs.set(id, job);
+    queue.push(job);
+    void runQueue();
+    res.status(202).json({ id, status: job.status, statusUrl: "/api/builds/" + id });
+  } catch (error) {
+    if (req.file?.path) await fsp.rm(req.file.path, { force: true }).catch(() => {});
+    res.status(400).json({ error: error.message || "Build isteği kabul edilmedi." });
+  }
+});
+
+app.get("/api/builds/:id", requireAuth, (req, res) => {
+  const job = jobs.get(req.params.id);
+  if (!job) return res.status(404).json({ error: "Build işi bulunamadı veya sunucu yeniden başladı." });
+  res.json({
+    id: job.id, status: job.status, packageName: job.packageName,
+    appName: job.appName, versionName: job.versionName, versionCode: job.versionCode,
+    profile: job.profile, logs: job.logs,
+    sha256: job.sha256 || null,
+    downloadUrl: job.status === "succeeded" ? "/api/builds/" + job.id + "/apk" : null,
+    createdAt: job.createdAt, startedAt: job.startedAt || null, completedAt: job.completedAt || null
+  });
+});
+
+app.get("/api/builds/:id/apk", requireAuth, async (req, res) => {
+  const job = jobs.get(req.params.id);
+  if (!job || job.status !== "succeeded" || !job.outputPath) {
+    return res.status(404).json({ error: "İndirilebilir APK henüz hazır değil." });
+  }
+  try {
+    await fsp.access(job.outputPath);
+    res.download(job.outputPath, job.fileName);
+  } catch {
+    res.status(410).json({ error: "APK dosyası artık sunucuda bulunmuyor. Yeniden derle." });
+  }
+});
+
+setInterval(async () => {
+  const cutoff = Date.now() - JOB_TTL_MS;
+  for (const [id, job] of jobs) {
+    if (job.updatedAt < cutoff && job.status !== "running" && job.status !== "queued") {
+      jobs.delete(id);
+      if (job.outputPath) await fsp.rm(job.outputPath, { force: true }).catch(() => {});
+    }
+  }
+}, 30 * 60 * 1000).unref();
+
+app.use((error, _req, res, _next) => {
+  const status = error instanceof multer.MulterError ? 413 : 500;
+  res.status(status).json({ error: error.message || "Build API hatası." });
+});
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log("ZUNO APK Builder API listening on port " + PORT);
+  if (!API_KEY) console.error("BUILD_API_KEY is missing; all build requests will be rejected.");
+});
