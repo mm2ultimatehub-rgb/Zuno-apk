@@ -386,7 +386,7 @@ async function buildJob(job) {
         job.packageName + " " + job.versionName + " (" + job.versionCode + "), alınan " +
         actualMetadata.packageName + " " + actualMetadata.versionName + " (" + actualMetadata.versionCode + ").");
     }
-    appendLog(job, "Paket kimliği ve versionName/versionCode doğrulandı.\\n");
+    appendLog(job, "Paket kimliği ve versionName/versionCode doğrulandı.\n");
     const outputPath = path.join(OUTPUT_DIR, job.id + ".apk");
     await fsp.copyFile(apkPath, outputPath);
     job.outputPath = outputPath;
