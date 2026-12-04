@@ -26,10 +26,12 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - name: Validate package metadata
         run: node -e "JSON.parse(require('node:fs').readFileSync('builder-api/package.json','utf8')); console.log('builder-api/package.json is valid JSON')"
       - name: Install API dependencies
         run: npm install --prefix builder-api --no-audit --no-fund
       - name: Check server JavaScript syntax
         run: npm --prefix builder-api run check
+      - name: Audit production dependencies
+        run: npm --prefix builder-api audit --omit=dev --audit-level=high
