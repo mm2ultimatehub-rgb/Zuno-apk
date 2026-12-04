@@ -113,6 +113,7 @@ jobs:
         env:
           ZUNO_KEYSTORE_PASSWORD: ${{ secrets.ZUNO_KEYSTORE_PASSWORD }}
           ZUNO_KEY_ALIAS: ${{ secrets.ZUNO_KEY_ALIAS }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           APK="android/app/build/outputs/apk/release/app-release.apk"
