@@ -4,7 +4,7 @@ This service converts a ZIP exported from the ZUNO workspace into a native Capac
 
 ## Runtime
 
-- Node.js 20, Java 21, Android SDK platform 35 / build-tools 35.0.0.
+- Node.js 22, Java 17, Android SDK platform 35 / build-tools 35.0.0.
 - Dockerfile: `builder-api/Dockerfile`.
 - Set `BUILD_API_KEY` to a long random bearer token.
 - Set `ALLOWED_ORIGINS` to the GitHub Pages origin, for example `https://mm2ultimatehub-rgb.github.io`.
@@ -42,4 +42,4 @@ ZIP extraction rejects absolute paths, parent traversal, symlinks, oversized arc
 
 ## Operational limits
 
-The initial implementation stores build jobs and artifacts in process memory / local disk and runs one build at a time. A process restart loses in-progress job state and ephemeral files. For reliable production usage, deploy with a persistent disk, sufficient memory for Gradle (recommended 4 GB or more), and restrict CORS to the exact app origin. Render's free instance is not suitable for Android Gradle builds. Set a paid plan only after reviewing its current price in Render.
+The service stores successful package version codes and signer certificate fingerprints in `versions.json` under `BUILD_DATA_DIR`, so this directory must be mounted to persistent storage to preserve update continuity across restarts. Active job state remains in process memory; a process restart loses queued/running job state and can make existing artifacts unreachable. The first implementation runs one build at a time. For reliable production usage, deploy with a persistent disk and sufficient memory for Gradle (recommended 4 GB or more), and restrict CORS to the exact app origin. Render's free instance is not suitable for Android Gradle builds. Set a paid plan only after reviewing its current price in Render.
