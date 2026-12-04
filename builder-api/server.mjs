@@ -13,7 +13,6 @@ import yauzl from "yauzl";
 const app = express();
 const PORT = Number(process.env.PORT || 10000);
 const API_KEY = process.env.BUILD_API_KEY || "";
-const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.BUILD_DATA_DIR || path.join(os.tmpdir(), "zuno-builder");
 const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
 const OUTPUT_DIR = path.join(DATA_DIR, "outputs");
@@ -327,18 +326,45 @@ async function buildJob(job) {
     await run("./gradlew", ["--no-daemon", gradleTask], {
       cwd: path.join(workDir, "android"),
       timeoutMs: BUILD_TIMEOUT_MS,
-      env: { GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx1536m\\ -XX:MaxMetaspaceSize=512m\\ -Dfile.encoding=UTF-8" },
+      env: { GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx1536m" },
       onOutput: value => appendLog(job, value)
     });
 
     const apkPath = path.join(workDir, "android", "app", "build", "outputs", "apk",
       job.profile, job.profile === "release" ? "app-release.apk" : "app-debug.apk");
     await fsp.access(apkPath);
+    const buildTools = path.join(process.env.ANDROID_HOME || "/opt/android-sdk", "build-tools",
+      process.env.ANDROID_BUILD_TOOLS_VERSION || "35.0.0");
+    const aapt = path.join(buildTools, "aapt");
+    const signer = path.join(buildTools, "apksigner");
     if (job.profile === "release") {
-      const signer = path.join(process.env.ANDROID_HOME || "/opt/android-sdk", "build-tools",
-        process.env.ANDROID_BUILD_TOOLS_VERSION || "35.0.0", "apksigner");
-      await run(signer, ["verify", "--verbose", apkPath], { cwd: workDir, onOutput: value => appendLog(job, value) });
+      const signerReport = await run(signer, ["verify", "--verbose", "--print-certs", apkPath], {
+        cwd: workDir, onOutput: value => appendLog(job, value)
+      });
+      const apkCert = (signerReport.match(/Signer #1 certificate SHA-256 digest:\\s*([a-f0-9:]+)/i) || [])[1];
+      const keyReport = await run("keytool", ["-list", "-v", "-keystore",
+        path.join(workDir, "android", "app", "zuno-release.keystore"),
+        "-alias", process.env.ZUNO_KEY_ALIAS, "-storepass", process.env.ZUNO_KEYSTORE_PASSWORD], { cwd: workDir });
+      const keyCert = (keyReport.match(/SHA256:\\s*([a-f0-9:]+)/i) || [])[1];
+      const normalize = value => String(value || "").replace(/:/g, "").toLowerCase();
+      if (!apkCert || !keyCert || normalize(apkCert) !== normalize(keyCert)) {
+        throw new Error("Üretilen APK imza sertifikası sunucudaki release keystore ile eşleşmiyor.");
+      }
+      appendLog(job, "Release APK sertifikası yapılandırılmış keystore ile eşleşti.\\n");
+    } else {
+      await run(signer, ["verify", apkPath], { cwd: workDir });
     }
+    const badging = await run(aapt, ["dump", "badging", apkPath], { cwd: workDir });
+    const packageLine = badging.split(/\\r?\\n/).find(line => line.startsWith("package:")) || "";
+    const actualPackage = (packageLine.match(/name='([^']+)'/) || [])[1];
+    const actualVersionCode = Number((packageLine.match(/versionCode='([^']+)'/) || [])[1]);
+    const actualVersionName = (packageLine.match(/versionName='([^']+)'/) || [])[1];
+    if (actualPackage !== job.packageName || actualVersionCode !== job.versionCode || actualVersionName !== job.versionName) {
+      throw new Error("APK metadata beklenen package/version değerleriyle eşleşmiyor. Beklenen " +
+        job.packageName + " " + job.versionName + " (" + job.versionCode + "), alınan " +
+        actualPackage + " " + actualVersionName + " (" + actualVersionCode + ").");
+    }
+    appendLog(job, "Paket kimliği ve versionName/versionCode doğrulandı.\\n");
     const outputPath = path.join(OUTPUT_DIR, job.id + ".apk");
     await fsp.copyFile(apkPath, outputPath);
     const digest = await new Promise((resolve, reject) => {
