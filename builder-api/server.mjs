@@ -15,6 +15,7 @@ const API_KEY = process.env.BUILD_API_KEY || "";
 const DATA_DIR = process.env.BUILD_DATA_DIR || path.join(os.tmpdir(), "zuno-builder");
 const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
 const OUTPUT_DIR = path.join(DATA_DIR, "outputs");
+const VERSION_FILE = path.join(DATA_DIR, "versions.json");
 const MAX_UPLOAD_BYTES = 40 * 1024 * 1024;
 const MAX_EXPANDED_BYTES = 160 * 1024 * 1024;
 const MAX_FILES = 2000;
@@ -28,6 +29,16 @@ let workerRunning = false;
 
 await fsp.mkdir(UPLOAD_DIR, { recursive: true });
 await fsp.mkdir(OUTPUT_DIR, { recursive: true });
+try {
+  const savedVersions = JSON.parse(await fsp.readFile(VERSION_FILE, "utf8"));
+  for (const [packageName, versionCode] of Object.entries(savedVersions)) {
+    if (safeProjectId(packageName) && Number.isSafeInteger(versionCode) && versionCode > 0) {
+      lastVersionByPackage.set(packageName, versionCode);
+    }
+  }
+} catch (error) {
+  if (error.code !== "ENOENT") console.error("Could not load persisted version counters:", error.message);
+}
 
 app.disable("x-powered-by");
 app.use((req, res, next) => {
@@ -381,6 +392,10 @@ async function buildJob(job) {
     job.completedAt = Date.now();
     appendLog(job, "\nAPK başarıyla üretildi. SHA-256: " + digest + "\n");
     lastVersionByPackage.set(job.packageName, job.versionCode);
+    const serializedVersions = JSON.stringify(Object.fromEntries(lastVersionByPackage), null, 2);
+    const tempVersionFile = VERSION_FILE + ".tmp";
+    await fsp.writeFile(tempVersionFile, serializedVersions, { mode: 0o600 });
+    await fsp.rename(tempVersionFile, VERSION_FILE);
   } catch (error) {
     job.status = "failed";
     job.completedAt = Date.now();
@@ -430,9 +445,12 @@ app.post("/api/builds", requireAuth, upload.single("projectZip"), async (req, re
     if (!appName) throw new Error("Uygulama adı boş olamaz.");
     if (profile === "release" && !signingConfigured()) throw new Error("Release imzası sunucuda ayarlanmamış. Önce Render Environment secrets yapılandırılmalı.");
     if (queue.length + (workerRunning ? 1 : 0) >= MAX_QUEUE) throw new Error("Build kuyruğu dolu. Birkaç dakika sonra tekrar dene.");
-    const previous = lastVersionByPackage.get(packageName);
-    if (previous && versionCode <= previous) throw new Error("Bu package ID için versionCode artırılmalı. Son kabul edilen değer: " + previous);
-    lastVersionByPackage.set(packageName, versionCode);
+    const previous = lastVersionByPackage.get(packageName) || 0;
+    if (versionCode <= previous) throw new Error("Bu package ID için versionCode artırılmalı. Son başarılı sürüm: " + previous);
+    const inFlight = [...jobs.values()].find(item =>
+      item.packageName === packageName && (item.status === "queued" || item.status === "running")
+    );
+    if (inFlight) throw new Error("Bu package ID için başka bir build zaten kuyrukta veya çalışıyor.");
 
     const id = crypto.randomUUID();
     const uploadPath = req.file.path;
