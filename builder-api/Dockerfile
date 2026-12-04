@@ -5,7 +5,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     ANDROID_SDK_ROOT=/opt/android-sdk \
     ANDROID_BUILD_TOOLS_VERSION=35.0.0 \
     JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 \
-    PATH=/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:/usr/lib/jvm/java-21-openjdk-amd64/bin:$PATH
+    PATH=/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl unzip git openjdk-17-jdk-headless python3 \
