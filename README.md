@@ -13,7 +13,7 @@ Repository → Settings → Pages → Deploy from a branch → `main` / `/(root)
 - Taslakların cihaz tarayıcısında saklanması
 - PWA kabuğu ve temel çevrimdışı önbellek
 
-**Önemli:** GitHub Pages tarayıcı arayüzü Android SDK/Gradle çalıştırmaz. APK, Actions workflow'unda Android/Capacitor projesi hazırlanarak oluşturulur. Web arayüzünde projeyi düzenlemek, otomatik olarak o projeyi APK'ya dönüştürmek anlamına gelmez; mevcut workflow repodaki ZUNO uygulamasını paketler.
+**Önemli:** GitHub Pages tarayıcı arayüzü Android SDK/Gradle çalıştırmaz. Bu nedenle ZUNO uygulamasının kendi APK'sı GitHub Actions ile; kullanıcının seçtiği çalışma projesinin APK'sı ise ayrı `builder-api` servisiyle derlenir. Builder API'nin kaynak kodu ve Docker imajı repodadır; gerçek kullanım için Render gibi Android SDK çalıştırabilecek, yeterli belleğe ve kalıcı diske sahip bir sunucuya dağıtılması gerekir.
 
 ## Gerçek, imzalı Android Release APK
 Workflow: [ZUNO Android Release APK](.github/workflows/build-android.yml)
@@ -37,6 +37,19 @@ Keystore ve parolaları kaynak koda koymayın. Bu keystore kaybolursa veya deği
 Android paketindeki sürüm meta verisi workflow tarafından `0.2.<run_number>` olarak damgalanır; Android versionCode da her workflow çalışmasında artar. Uygulamanın güncelleme ekranı GitHub Releases API'deki son yayını kontrol eder ve Release içindeki APK varlığını arar.
 
 APK'nın mevcut kurulumun üzerine yüklenebilmesi için aynı package ID (`com.mm2ultimatehub.zunoapk`) ve **aynı release imza sertifikası** gerekir. Android yükleme onayı kullanıcıdan istenir; uygulama bu akışta sessizce APK kurmaz.
+
+## Kullanıcı projelerini gerçek APK'ya dönüştürme
+
+Build ekranı artık proje dosyalarını ZIP olarak `builder-api` servisine gönderir. Servis ZIP yollarını / symlink'leri / boyut limitlerini doğrular, statik HTML/CSS/JS dosyalarını Capacitor Android projesine aktarır ve Debug ya da Release APK derler. İş durumu sorgulanabilir; başarılı derleme APK indirme adresi ve SHA-256 özeti döndürür.
+
+- Backend kaynakları: [builder-api](builder-api/)
+- Container: [builder-api/Dockerfile](builder-api/Dockerfile)
+- Kurulum, API endpoint'leri ve imzalama: [builder-api/README.md](builder-api/README.md)
+- API anahtarı arayüzde yalnızca sekme oturumu boyunca saklanır.
+- Release için mevcut ZUNO release keystore'unun aynı dört secret değeri backend ortamına güvenli şekilde eklenmelidir. Debug imzası, Release imzalı uygulamanın üzerine güncelleme kuramaz.
+- İlk sürüm statik web projelerini destekler; React/Vite gibi kaynakları derlemek için ayrıca frontend build aşaması gerekir.
+
+**Dağıtım durumu:** Builder API kaynak kodu eklendi ancak henüz Render servisi oluşturulmadı. Ücretsiz servis Android Gradle derlemesi için yeterli bellek/kalıcı disk garantisi vermediğinden ücretli altyapı kullanıcı onayı olmadan açılmaz. API çalışır hale gelmeden GitHub Pages build ekranı gerçek APK üretemez.
 
 ## Güvenlik
 API anahtarlarını, keystore dosyasını veya parolalarını HTML/JavaScript içine ya da commit'e eklemeyin. Yalnızca GitHub Actions secrets kullanın.
