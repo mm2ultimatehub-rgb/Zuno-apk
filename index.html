@@ -218,7 +218,7 @@ html[data-glass="1"] .ind{background:linear-gradient(165deg,rgba(var(--accent-rg
 <section class="page" id="projects"><div class="section-head"><h2>Projeler</h2><button class="btn secondary" onclick="createProject()">＋ Oluştur</button></div><div class="card" id="newProjectCard"><label>Proje adı<input class="field" id="pName" placeholder="Örn. My Android App" maxlength="70"></label><label>Android paket kimliği<input class="field" id="pPackage" value="app.zuno.myapp"></label><div class="actions"><button class="btn" onclick="createProject()">Projeyi oluştur</button><button class="btn ghost" onclick="newProjectCard.classList.add('hidden')">İptal</button></div></div><div id="allProjects" class="grid"></div></section>
 <section class="page" id="editor"><div class="section-head"><h2>Editör</h2><span class="badge" id="activeProjectLabel">Proje seçilmedi</span></div><div id="noProject" class="card empty">Önce Projeler bölümünden bir proje oluştur veya içe aktar.</div><div id="editorPanel" class="hidden"><div class="toolbar card"><select class="field" style="flex:1;margin:0" id="projectSelect"></select><button class="btn secondary" onclick="addFile()">＋ Dosya</button><button class="btn secondary" onclick="saveEditor()">Kaydet</button></div><div class="editor-layout"><div class="card file-list" id="fileList"></div><div class="card" style="min-width:0"><div class="toolbar" style="margin-bottom:10px"><span id="fileName" class="badge">index.html</span><button class="btn ghost" onclick="removeFile()">Sil</button></div><textarea id="source" class="field code" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea><small id="saveStatus">Otomatik taslak kaydı açık</small></div></div><div class="section"><div class="section-head"><h3>Canlı önizleme</h3><button class="btn secondary" onclick="refreshPreview()">Yenile</button></div><iframe id="preview" class="preview" sandbox="allow-scripts"></iframe></div></div></section>
 <section class="page" id="build"><h2>APK Derleme</h2><div class="notice">Bu ekran proje ZIP’ini Android Capacitor uygulamasına dönüştürür. İlk aşama HTML/CSS/JS gibi statik web projelerini destekler. Release APK için derleme sunucusunda mevcut ZUNO release keystore secrets değerleri tanımlanmış olmalı; Debug APK mevcut Release kurulumunun üzerine yüklenemez.</div><div class="card"><label>Seçili proje<select class="field" id="buildProject"></select></label><div class="split"><label>Version name<input class="field" id="versionName" value="1.0.0"></label><label>Version code<input class="field" id="versionCode" type="number" min="1" value="1"></label></div><label>Build backend URL<input class="field" id="backendUrl" placeholder="https://zuno-apk-builder.onrender.com"></label><label>Build API anahtarı<input class="field" id="buildApiKey" type="password" autocomplete="off" placeholder="Render BUILD_API_KEY"></label><label>Build profili<select class="field" id="buildProfile"><option value="release">Release (aynı keystore ile imzalı)</option><option value="debug">Debug (yalnızca test)</option></select></label><div class="actions"><button class="btn secondary" type="button" onclick="saveBuildSettings()">Ayarları kaydet</button><button class="btn ghost" type="button" onclick="checkBuilderConnection()">Bağlantıyı denetle</button><button class="btn" id="startBuildBtn" type="button" onclick="startProjectBuild()">APK oluştur</button></div><p class="muted" id="builderStatus" style="margin-top:14px">Build servisi henüz yapılandırılmadı. API anahtarı yalnızca bu sekmenin sessionStorage alanında tutulur.</p><p class="muted" style="margin-top:8px">Build API URL cihazında saklanır. API anahtarı sekme kapanınca silinir. Kaynak kod veya APK imza parolaları tarayıcıya gönderilmez.</p></div><div class="section"><h3>Build kayıtları</h3><div id="buildLog" class="log">Henüz gerçek build çalıştırılmadı.</div></div></section>
-<section class="page" id="updates"><div class="section-head"><h2>Güncellemeler</h2><span class="badge" id="updateBadge">Kontrol edilmedi</span></div><div class="card update-card"><div class="wave-loader" id="waveLoader" aria-hidden="true"><span></span><span></span><span></span><span></span></div><h3 id="updateTitle">ZUNO sürümünü kontrol et</h3><p class="muted" id="updateMessage">GitHub Releases üzerinden resmi APK sürümü aranır.</p><div class="actions"><button class="btn" id="checkUpdateBtn" type="button" onclick="checkZunoUpdate()">Güncellemeyi denetle</button><a class="btn secondary hidden" id="downloadUpdateBtn" href="#" rel="noopener">APK indir</a></div><div class="update-progress hidden" id="updateProgress"><div class="progress-wave"></div></div><small id="updateDetails"></small></div><div class="card"><b>Kurulum notu</b><p class="muted">APK indirildikten sonra dosyayı aç ve Android kurulum ekranında Güncelle seçeneğini kullan. Uygulama içinden sessiz kurulum Android tarafından engellenir. Güncellemenin mevcut uygulamanın üzerine kurulması için APK aynı imza anahtarıyla imzalanmalıdır.</p></div></section>
+<section class="page" id="updates"><div class="section-head"><h2>Güncellemeler</h2><span class="badge" id="updateBadge">Kontrol edilmedi</span></div><div class="card update-card"><div class="wave-loader" id="waveLoader" aria-hidden="true"><span></span><span></span><span></span><span></span></div><h3 id="updateTitle">ZUNO sürümünü kontrol et</h3><p class="muted" id="updateMessage">GitHub Releases üzerinden resmi APK sürümü aranır.</p><div class="actions"><button class="btn" id="checkUpdateBtn" type="button" onclick="checkZunoUpdate()">Güncellemeyi denetle</button><a class="btn secondary hidden" id="downloadUpdateBtn" href="#" rel="noopener">APK indir</a></div><div class="update-progress hidden" id="updateProgress"><div class="progress-wave"></div></div><small id="updateDetails"></small></div><div class="card"><b>Kurulum notu</b><p class="muted">Android uygulamasında APK indirmesi uygulama içinde sürer; kurulumdan önce GitHub Release SHA-256 özeti doğrulanır ve Android kurulum ekranı açılır. İlk kullanımda ZUNO için “Bu kaynaktan uygulama yüklemeye izin ver” seçeneğini etkinleştirmen gerekebilir. Sessiz kurulum yapılmaz; mevcut uygulamanın üzerine güncelleme için aynı imza anahtarı gerekir.</p></div></section>
 <section class="page" id="settings"><h2>Ayarlar ve veri</h2>
 <div class="card"><b>Görünüm</b><div class="list">
 <div class="item col"><span class="t">Vurgu rengi</span><div class="swatches" id="uiSwatches"><button type="button" class="swc" data-c="#a3f0f0" style="--c:#a3f0f0" aria-label="Turkuaz" aria-pressed="true"></button><button type="button" class="swc" data-c="#ffb454" style="--c:#ffb454" aria-label="Turuncu" aria-pressed="false"></button><button type="button" class="swc" data-c="#ff9db8" style="--c:#ff9db8" aria-label="Pembe" aria-pressed="false"></button><button type="button" class="swc" data-c="#9ccaff" style="--c:#9ccaff" aria-label="Mavi" aria-pressed="false"></button><button type="button" class="swc" data-c="#a6f0a6" style="--c:#a6f0a6" aria-label="Yeşil" aria-pressed="false"></button><button type="button" class="swc" data-c="#cdb4ff" style="--c:#cdb4ff" aria-label="Mor" aria-pressed="false"></button><label class="custom" for="uiCustom">Kendi rengin <input type="color" id="uiCustom" value="#a3f0f0"></label></div></div>
@@ -285,6 +285,14 @@ if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.se
 // GitHub Release-based APK updater. Publish a signed APK in a GitHub Release for this checker to find it.
 const ZUNO_RELEASE_API='https://api.github.com/repos/mm2ultimatehub-rgb/Zuno-apk/releases/latest';
 let zunoLatestRelease=null;
+const zunoNativeUpdater=(()=>{
+ const capacitor=window.Capacitor;
+ if(!capacitor||capacitor.getPlatform?.()!=='android'||!capacitor.isNativePlatform?.()||
+    !capacitor.isPluginAvailable?.('ZunoUpdater')||typeof capacitor.registerPlugin!=='function')return null;
+ return capacitor.registerPlugin('ZunoUpdater');
+})();
+let zunoUpdateDownloadId=Number(localStorage.getItem('zunoApkUpdateDownloadId')||0)||null;
+let zunoUpdateBusy=false;
 async function checkZunoUpdate(){
  const badge=document.getElementById('updateBadge'),title=document.getElementById('updateTitle'),message=document.getElementById('updateMessage'),loader=document.getElementById('waveLoader'),button=document.getElementById('checkUpdateBtn'),download=document.getElementById('downloadUpdateBtn'),details=document.getElementById('updateDetails');
  loader.classList.add('active');button.disabled=true;button.textContent='Denetleniyor…';badge.textContent='Kontrol ediliyor';download.classList.add('hidden');document.getElementById('updateProgress').classList.add('hidden');details.textContent='';
@@ -321,13 +329,99 @@ async function checkZunoUpdate(){
   }
   if(offer){
    download.href=apk.browser_download_url;download.download=apk.name;download.classList.remove('hidden');
-   download.textContent=isPages?'Son APK’yı indir':'Güncellemeyi indir';
+   if(zunoNativeUpdater){download.removeAttribute('target');download.textContent='Güncellemeyi indir'}
+   else{download.target='_blank';download.textContent=isPages?'Son APK’yı indir':'APK’yı tarayıcıda indir'}
+   if(apk.digest)details.textContent+=' · SHA-256 mevcut';
    details.textContent='Dosya: '+apk.name+' · '+(apk.size?((apk.size/1024/1024).toFixed(2)+' MB'):'Boyut belirtilmemiş')+' · '+(release.published_at?new Date(release.published_at).toLocaleDateString():'');
   }else if(!apk){details.textContent='Bu Release içinde .apk dosyası bulunamadı.'}
  }catch(error){badge.textContent='Kontrol başarısız';title.textContent='Sürüm kontrol edilemedi';message.textContent='İnternet bağlantısını kontrol edip tekrar dene.';details.textContent=String(error.message||error)}
  finally{loader.classList.remove('active');button.disabled=false;button.textContent='Yeniden denetle'}
 }
-document.getElementById('downloadUpdateBtn').addEventListener('click',()=>{const loader=document.getElementById('waveLoader'),progress=document.getElementById('updateProgress'),message=document.getElementById('updateMessage'),details=document.getElementById('updateDetails');loader.classList.add('active');progress.classList.remove('hidden');message.textContent='APK indirme bağlantısı açılıyor…';details.textContent='İndirme Android tarayıcısında / indirme yöneticisinde devam eder. İndikten sonra APK dosyasını açıp yükle.';});
+async function handleZunoUpdateDownload(event){
+ const download=document.getElementById('downloadUpdateBtn');
+ const loader=document.getElementById('waveLoader');
+ const progress=document.getElementById('updateProgress');
+ const message=document.getElementById('updateMessage');
+ const details=document.getElementById('updateDetails');
+ if(!zunoNativeUpdater){
+  loader.classList.add('active');progress.classList.remove('hidden');
+  message.textContent='APK indirme bağlantısı açılıyor…';
+  details.textContent='Tarayıcı veya Android indirme yöneticisi APK dosyasını indirecek. İndikten sonra dosyayı açıp kurulumu onayla.';
+  return;
+ }
+ event.preventDefault();
+ if(zunoUpdateBusy)return;
+ const release=zunoLatestRelease;
+ const apk=(release?.assets||[]).find(asset=>/\\.apk$/i.test(asset.name)&&asset.state==='uploaded');
+ if(!apk){details.textContent='İndirilecek APK varlığı bulunamadı.';return}
+ if(!/^sha256:[a-f0-9]{64}$/i.test(apk.digest||'')){
+  details.textContent='Bu yayın SHA-256 özeti içermiyor. Güvenli kurulum başlatılamadı.';
+  return;
+ }
+ zunoUpdateBusy=true;download.style.pointerEvents='none';download.style.opacity='.65';
+ loader.classList.add('active');progress.classList.remove('hidden');
+ try{
+  let status=null;
+  if(zunoUpdateDownloadId){
+   try{status=await zunoNativeUpdater.getDownloadStatus({downloadId:zunoUpdateDownloadId})}
+   catch{zunoUpdateDownloadId=null;localStorage.removeItem('zunoApkUpdateDownloadId')}
+  }
+  if(status?.status==='successful'){
+   message.textContent='İndirme tamamlandı. APK özeti doğrulanıyor…';
+   const result=await zunoNativeUpdater.installApk({downloadId:zunoUpdateDownloadId,sha256:apk.digest});
+   progress.classList.add('hidden');
+   if(result.requiresPermission){
+    download.textContent='Yüklemeyi başlat';
+    message.textContent='Android izin ayarı açıldı.';
+    details.textContent='“Bu kaynaktan uygulama yüklemeye izin ver” seçeneğini etkinleştir. ZUNO’ya dönüp “Yüklemeyi başlat” düğmesine tekrar bas.';
+   }else{
+    download.textContent='Kurulum ekranı açıldı';
+    message.textContent='Android kurulum ekranında Güncelle seçeneğini onayla.';
+    details.textContent='İndirilen APK’nın SHA-256 özeti doğrulandı: '+result.sha256;
+   }
+   return;
+  }
+  if(!zunoUpdateDownloadId||status?.status==='failed'){
+   const queued=await zunoNativeUpdater.downloadApk({
+    url:apk.browser_download_url,
+    fileName:'zuno-apk-'+(release.tag_name||'update')+'.apk'
+   });
+   zunoUpdateDownloadId=Number(queued.downloadId);
+   if(!Number.isSafeInteger(zunoUpdateDownloadId)||zunoUpdateDownloadId<=0)throw new Error('Android indirme kimliği alınamadı.');
+   localStorage.setItem('zunoApkUpdateDownloadId',String(zunoUpdateDownloadId));
+   status={status:'running',progress:0};
+  }
+  download.textContent='İndiriliyor…';
+  const deadline=Date.now()+25*60*1000;
+  while(Date.now()<deadline){
+   status=await zunoNativeUpdater.getDownloadStatus({downloadId:zunoUpdateDownloadId});
+   if(status.status==='successful'){
+    progress.classList.add('hidden');
+    download.textContent='Yüklemeyi başlat';
+    message.textContent='APK indirildi. İmza dosya özeti kurulumdan önce doğrulanacak.';
+    details.textContent='İndirme tamamlandı · SHA-256: '+apk.digest+' · Kurulum için düğmeye tekrar bas.';
+    return;
+   }
+   if(status.status==='failed')throw new Error('Android indirmeyi tamamlayamadı. Kod: '+status.reason);
+   const percent=Number(status.progress||0);
+   message.textContent=status.status==='paused'?'İndirme beklemede…':(status.totalBytes>0?'APK indiriliyor · '+percent+'%':'APK indiriliyor…');
+   details.textContent=status.totalBytes>0
+    ?( (Number(status.downloadedBytes||0)/1024/1024).toFixed(2)+' / '+(Number(status.totalBytes)/1024/1024).toFixed(2)+' MB')
+    :'Android indirme yöneticisi dosyayı alıyor.';
+   await new Promise(resolve=>setTimeout(resolve,1200));
+  }
+  throw new Error('İndirme arka planda devam ediyor olabilir. Ekrana dönüp düğmeye tekrar basarak durumu kontrol et.');
+ }catch(error){
+  progress.classList.add('hidden');
+  message.textContent='Güncelleme işlemi tamamlanamadı.';
+  details.textContent=String(error.message||error);
+  if(zunoUpdateDownloadId)download.textContent='İndirmeyi yeniden denetle';
+ }finally{
+  zunoUpdateBusy=false;download.style.pointerEvents='';download.style.opacity='';
+  loader.classList.remove('active');
+ }
+}
+document.getElementById('downloadUpdateBtn').addEventListener('click',handleZunoUpdateDownload);
 // Home-page APK download card: resolve the latest published APK asset.
 async function loadSiteApk(){const badge=document.getElementById('siteApkBadge'),info=document.getElementById('siteApkInfo'),link=document.getElementById('siteApkDownload');try{const res=await fetch(ZUNO_RELEASE_API,{headers:{Accept:'application/vnd.github+json'},cache:'no-store'});if(!res.ok)throw Error('HTTP '+res.status);const release=await res.json();const apk=(release.assets||[]).find(a=>/\.apk$/i.test(a.name));if(apk){link.href=apk.browser_download_url;link.removeAttribute('target');link.textContent='APK indir · '+(release.tag_name||'son sürüm');badge.textContent='Yayında';info.textContent=(release.name||release.tag_name||'Son ZUNO sürümü')+' · '+(apk.size?(apk.size/1024/1024).toFixed(1)+' MB':'APK');}else{badge.textContent='APK bulunamadı';info.textContent='En son Release içinde APK dosyası henüz yok. Tüm sürümler sayfasından kontrol edebilirsin.';}}catch(e){badge.textContent='Bağlantı bekleniyor';info.textContent='APK indirme bağlantısı alınamadı. GitHub Releases sayfasından son APK’yı aç.';}}
 loadSiteApk();
