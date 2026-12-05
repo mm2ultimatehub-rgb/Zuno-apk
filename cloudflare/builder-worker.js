@@ -204,7 +204,7 @@ async function handleHealth(env) {
 
 async function createBuild(request, env) {
   await requirePublicKey(request, env);
-  if (!env.BUILDS) return json({ error: "R2 storage is not enabled or bound to this Worker yet." }, 503);
+  if (!env.BUILDS) return json({ error: "Private Workers KV storage is not bound to this Worker yet." }, 503);
   const body = await request.json();
   const appName = String(body.appName || "").trim().slice(0, 70);
   const packageName = String(body.packageName || "");
@@ -285,7 +285,7 @@ async function uploadBuildFile(request, env, id, kind) {
 
   const size = Number(request.headers.get("X-Upload-Size") || request.headers.get("Content-Length") || 0);
   if (!Number.isSafeInteger(size) || size < 1) return json({ error: "Dosya boyutu başlığında hata var." }, 400);
-  if (kind === "source" && size > MAX_SOURCE_BYTES) return json({ error: "Proje ZIP dosyası 40 MB sınırını aşıyor." }, 413);
+  if (kind === "source" && size > MAX_SOURCE_BYTES) return json({ error: "Proje ZIP dosyası 20 MiB sınırını aşıyor." }, 413);
   if (kind === "launch-asset" && (!job.hasLaunchAsset || size > 24 * 1024 * 1024)) return json({ error: "Açılış dosyası geçersiz veya 24 MB sınırını aşıyor." }, 413);
   if (kind === "app-icon" && (!job.hasAppIcon || size > 8 * 1024 * 1024)) return json({ error: "Uygulama simgesi geçersiz veya 8 MB sınırını aşıyor." }, 413);
 
@@ -435,7 +435,7 @@ async function internalJob(request, env, id, suffix) {
     job.versionCode = metadata.versionCode;
     job.sha256 = metadata.sha256.toLowerCase();
     job.fileName = String(metadata.fileName || "app-release.apk").replace(/[^a-zA-Z0-9._-]/g, "-");
-    job.logs = (String(job.logs || "") + "\nAPK verified and uploaded to private R2 storage.\n").slice(-20000);
+    job.logs = (String(job.logs || "") + "\nAPK imzası doğrulandı ve özel Workers KV alanına yüklendi.\n").slice(-20000);
     await writeJob(env, job);
     await Promise.all([
       env.BUILDS.delete("jobs/" + id + "/source.zip"),
@@ -490,7 +490,7 @@ async function internalApp(request, env, packageHash, suffix) {
     }
     const current = await env.BUILDS.get("apps/" + packageHash + "/version.json");
     if (current) {
-      const previous = await current.json();
+      const previous = JSON.parse(current);
       if (body.versionCode <= Number(previous.versionCode || 0)) return json({ error: "versionCode must increase." }, 409);
       if (previous.certificateSha256 && previous.certificateSha256 !== body.certificateSha256) {
         return json({ error: "Signing certificate changed for this package." }, 409);
