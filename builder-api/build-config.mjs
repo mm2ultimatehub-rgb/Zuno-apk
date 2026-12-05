@@ -36,7 +36,11 @@ export function validateBuildConfig(input) {
   const supportedModes = new Set(["none", "brand", "image", "video", "youtube", "vimeo"]);
   if (!supportedModes.has(mode)) throw new Error("Açılış türü desteklenmiyor: " + mode);
 
-  const launch = { mode };
+  const durationSeconds = Number(launchInput.durationSeconds ?? 4);
+  if (!Number.isInteger(durationSeconds) || durationSeconds < 2 || durationSeconds > 15) {
+    throw new Error("Açılış ekranı süresi 2 ile 15 saniye arasında olmalı.");
+  }
+  const launch = { mode, durationSeconds };
   if (mode === "image" || mode === "video") {
     const asset = String(launchInput.asset || "");
     if (!/^zuno-launch-asset\.(png|jpe?g|webp|mp4|webm)$/i.test(asset)) {
@@ -114,7 +118,8 @@ export function createLaunchScript(launch, appName) {
     mode: launch.mode,
     asset: launch.asset || "",
     embedUrl: launch.embedUrl || "",
-    appName: String(appName || "My App").slice(0, 70)
+    appName: String(appName || "My App").slice(0, 70),
+    durationSeconds: Number.isInteger(launch.durationSeconds) ? launch.durationSeconds : 4
   }).replace(/</g, "\\u003c");
 
   return [
