@@ -378,6 +378,7 @@ function addFile(){let name=prompt('Dosya adı (ör. about.html veya styles/main
 function removeFile(){let p=active();if(!p||Object.keys(p.files).length<=1){alert('Projede en az bir dosya kalmalı.');return}if(!confirm(currentFile+' silinsin mi?'))return;delete p.files[currentFile];currentFile=Object.keys(p.files)[0];persist();setupEditor()}
 function refreshPreview(){let p=active();if(!p)return;let h=p.files['index.html']||'<h2>index.html bulunamadı</h2>';let css=p.files['style.css']||'';let js=p.files['app.js']||'';h=h.replace(/<link[^>]+href=["']style\.css["'][^>]*>/i,'<style>'+css+'</style>');const closeTag='<'+String.fromCharCode(47)+'script>';const escapedClose='<'+String.fromCharCode(92)+String.fromCharCode(47)+'script>';js=js.split(closeTag).join(escapedClose);const openTag='<script src="app.js">';const scriptAt=h.indexOf(openTag);if(scriptAt>=0){const closeAt=h.indexOf(closeTag,scriptAt);if(closeAt>=0)h=h.slice(0,scriptAt)+ '<script>'+js+closeTag+h.slice(closeAt+closeTag.length)}preview.srcdoc=h}
 let buildPackageManual = false;
+let buildAppNameManual = false;
 
 function packageNameFromAppName(value) {
   const slug = String(value || "app")
@@ -418,15 +419,17 @@ function setupBuild() {
   backendUrl.value = localStorage.getItem("zunoBackendUrl") || "";
   buildApiKey.value = sessionStorage.getItem("zunoBuildApiKey") || "";
   buildAppName.value = saved.appName || active()?.name || "";
+  buildAppNameManual = !!saved.appNameManual;
   buildPackageManual = !!saved.packageManual;
   buildPackageName.value = saved.packageName || packageNameFromAppName(buildAppName.value);
   buildPackageName.oninput = () => { buildPackageManual = true; };
   buildAppName.oninput = () => {
+    buildAppNameManual = true;
     if (!buildPackageManual) buildPackageName.value = packageNameFromAppName(buildAppName.value);
   };
   buildProject.onchange = () => {
     const project = db.projects.find(item => item.id === buildProject.value);
-    if (project && !buildAppName.value.trim()) {
+    if (project && !buildAppNameManual) {
       buildAppName.value = project.name;
       if (!buildPackageManual) buildPackageName.value = packageNameFromAppName(project.name);
     }
@@ -461,6 +464,7 @@ function saveBuildSettings() {
     appName: buildAppName.value.trim(),
     packageName: buildPackageName.value.trim(),
     packageManual: buildPackageManual,
+    appNameManual: buildAppNameManual,
     project: buildProject.value,
     permissions: [...document.querySelectorAll("[data-build-permission]:checked")].map(input => input.value),
     launchMode: selectedLaunchMode(),
@@ -498,7 +502,7 @@ async function startProjectBuild() {
   const project = db.projects.find(item => item.id === buildProject.value);
   const sourceZip = buildZipFile.files?.[0] || null;
   const iconFile = appIconFile.files?.[0] || null;
-  const launchFile = launchAssetFile.files?.[0] || null;
+  const launchFile = ["image", "video"].includes(launchMode) ? (launchAssetFile.files?.[0] || null) : null;
   const base = backendUrl.value.trim().replace(/\/$/, "");
   const apiKey = buildApiKey.value.trim();
   const appName = buildAppName.value.trim();
@@ -640,7 +644,6 @@ async function startProjectBuild() {
     downloadBlob(apkBlob, appName.replace(/[^a-z0-9._-]+/gi, "-") + "-" + status.versionName + ".apk");
     buildLog.textContent += "\nAPK indirildi. " + status.versionName +
       " · versionCode " + status.versionCode + " · SHA-256: " + status.sha256;
-    buildStatusMessage = "Son APK: " + status.versionName;
   } catch (error) {
     builderStatus.textContent = "Build tamamlanamadı.";
     buildLog.textContent += "\nHATA: " + (error.message || error);
