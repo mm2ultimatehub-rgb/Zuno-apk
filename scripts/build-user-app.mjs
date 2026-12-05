@@ -498,17 +498,22 @@ async function main() {
 
     appendLog("APK imzası, paket kimliği ve sürüm bilgileri doğrulandı. APK güvenli depoya gönderiliyor...\n");
     const apkBytes = await fsp.readFile(apkPath);
-    const form = new FormData();
-    form.set("apk", new Blob([apkBytes], { type: "application/vnd.android.package-archive" }), "app-release.apk");
-    form.set("metadata", JSON.stringify({
+    const metadata = Buffer.from(JSON.stringify({
       packageName: job.packageName,
       versionName: nextVersion.versionName,
       versionCode: nextVersion.versionCode,
       certificateSha256: apkCertificate,
       sha256: digest,
       fileName
-    }));
-    await gateway("/internal/jobs/" + JOB_ID + "/result", { method: "PUT", body: form });
+    })).toString("base64url");
+    await gateway("/internal/jobs/" + JOB_ID + "/result", {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/vnd.android.package-archive",
+        "X-APK-Metadata": metadata
+      },
+      body: apkBytes
+    });
 
     appendLog("\nİmzalı APK hazır: " + fileName + "\nSHA-256: " + digest + "\n");
     await updateStatus("succeeded", {
