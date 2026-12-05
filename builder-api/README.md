@@ -14,7 +14,7 @@ The Builder API is a separate service from GitHub Pages. Deploy the Dockerfile a
 
 ## Per-app Release signing
 
-The service creates a dedicated random Android Release keystore for each package ID at its first successful build setup, then reuses that same key for later builds of the same package ID. Keystore files are stored under `BUILD_DATA_DIR/signing-keys/`; their private passwords are kept in `signing-keys.json` with restrictive file permissions. They are never sent to the browser or included in the APK.
+The service creates a dedicated random Android Release keystore for each package ID at its first build, then reuses that same key for later builds of the same package ID. Keystore files are stored under `BUILD_DATA_DIR/signing-keys/`; their private passwords are kept in `signing-keys.json` with restrictive file permissions. They are never sent to the browser or included in the APK.
 
 **Keep the persistent disk and back it up securely.** Losing an app's keystore means the service cannot sign a compatible update for the already-installed app. A replacement key produces an Android signature mismatch. The builder uses a different key for each package, so separate apps do not share one signing certificate.
 
