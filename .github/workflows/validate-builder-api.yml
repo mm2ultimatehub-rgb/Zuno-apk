@@ -31,7 +31,7 @@ jobs:
         run: node -e "JSON.parse(require('node:fs').readFileSync('builder-api/package.json','utf8')); console.log('builder-api/package.json is valid JSON')"
       - name: Install API dependencies
         run: npm install --prefix builder-api --no-audit --no-fund
-      - name: Check server JavaScript syntax
+      - name: Check server and build configuration syntax
         run: npm --prefix builder-api run check
       - name: Test APK metadata and signer parsing
         run: npm --prefix builder-api test
