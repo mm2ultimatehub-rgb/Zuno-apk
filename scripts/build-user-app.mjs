@@ -347,7 +347,7 @@ async function main() {
       const media = await gateway("/internal/jobs/" + JOB_ID + "/launch-asset");
       await fsp.writeFile(path.join(webDir, buildConfig.launch.asset), Buffer.from(await media.arrayBuffer()));
     }
-    if (job.appIconKey || job.iconKey) {
+    if (job.hasAppIcon) {
       try {
         const icon = await gateway("/internal/jobs/" + JOB_ID + "/app-icon");
         const iconPath = path.join(temporary, "app-icon");
