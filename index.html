@@ -551,7 +551,7 @@ async function startProjectBuild() {
     buildLog.textContent = "Kaynak dosyaların toplamı 40 MB sınırını aşıyor.";
     return;
   }
-  if (!sourceZip && selectedFiles.length && !selectedFiles.some(file => /(^|\\/)index\\.html?$/i.test(file.webkitRelativePath || file.name))) {
+  if (!sourceZip && selectedFiles.length && !selectedFiles.some(file => ["index.html", "index.htm"].includes((file.webkitRelativePath || file.name).split("/").pop().toLowerCase()))) {
     buildLog.textContent = "Seçtiğin dosyaların içinde index.html bulunmalı.";
     return;
   }
