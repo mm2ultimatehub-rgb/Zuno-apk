@@ -621,16 +621,16 @@ app.post("/api/builds", requireAuth, upload.fields([
     if (["image", "video"].includes(buildConfig.launch.mode) && !launchFile) {
       throw new Error("Seçtiğin açılış türü için bir görsel veya video dosyası eklemelisin.");
     }
-    if (buildConfig.launch.mode === "image" && launchFile && !/^image\/(png|jpeg|webp)$/i.test(launchFile.mimetype || "")) {
+    if (buildConfig.launch.mode === "image" && launchFile && ![".png", ".jpg", ".jpeg", ".webp"].includes(path.extname(launchFile.originalname).toLowerCase())) {
       throw new Error("Açılış görseli PNG, JPG veya WebP olmalı.");
     }
-    if (buildConfig.launch.mode === "video" && launchFile && !/^video\/(mp4|webm)$/i.test(launchFile.mimetype || "")) {
+    if (buildConfig.launch.mode === "video" && launchFile && ![".mp4", ".webm"].includes(path.extname(launchFile.originalname).toLowerCase())) {
       throw new Error("Açılış videosu MP4 veya WebM olmalı.");
     }
     if (launchFile && !["image", "video"].includes(buildConfig.launch.mode)) {
       throw new Error("Bu açılış türü dosya yüklemesi kullanmıyor.");
     }
-    if (iconFile && !/^image\/(png|jpeg)$/i.test(iconFile.mimetype || "")) {
+    if (iconFile && ![".png", ".jpg", ".jpeg"].includes(path.extname(iconFile.originalname).toLowerCase())) {
       throw new Error("Uygulama simgesi PNG veya JPG olmalı.");
     }
     if (queue.length + (workerRunning ? 1 : 0) >= MAX_QUEUE) {
