@@ -275,7 +275,7 @@ html[data-glass="1"] .ind{background:linear-gradient(165deg,rgba(var(--accent-rg
  <div class="card build-step">
   <div class="build-step-head"><span class="build-step-number">01</span><div><b>Kaynak dosyaların</b><p>Hazır bir ZIP yükle veya çalışma alanındaki projeyi seç. React/Vite projelerinde önce production <code>dist</code> klasörünü ZIP'le.</p></div></div>
   <label>Çalışma alanındaki proje<select class="field" id="buildProject"></select></label>
-  <button class="build-upload" type="button" onclick="document.getElementById('buildZipFile').click()"><span class="build-upload-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span><b>Proje ZIP dosyası seç</b><small>Hazır web çıktısı · En fazla 40 MB</small></span></button>
+  <button class="build-upload" type="button" onclick="document.getElementById('buildZipFile').click()"><span class="build-upload-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span><b>Proje ZIP dosyası seç</b><small>Hazır web çıktısı · En fazla 20 MiB</small></span></button>
   <input id="buildZipFile" type="file" accept=".zip,application/zip" hidden>
   <small class="build-file-name" id="buildZipName">ZIP seçilmedi · Yukarıdaki projeyi kullanacağız.</small>
   <div class="build-field-grid" style="margin-top:10px">
@@ -568,7 +568,7 @@ async function startProjectBuild() {
   }
   const selectedSize = selectedFiles.reduce((sum, file) => sum + file.size, 0);
   if ((sourceZip?.size || 0) + selectedSize > 40 * 1024 * 1024) {
-    buildLog.textContent = "Kaynak dosyaların toplamı 40 MB sınırını aşıyor.";
+    buildLog.textContent = "Kaynak dosyaların toplamı 20 MiB sınırını aşıyor.";
     return;
   }
   if (!sourceZip && selectedFiles.length && !selectedFiles.some(file => ["index.html", "index.htm"].includes((file.webkitRelativePath || file.name).split("/").pop().toLowerCase()))) {
