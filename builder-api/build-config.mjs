@@ -84,7 +84,9 @@ export function validateBuildConfig(input) {
 
 export function nextBuildVersion(previous = {}) {
   const previousCode = typeof previous === "number" ? previous : Number(previous?.versionCode || 0);
-  const versionCode = Number.isSafeInteger(previousCode) && previousCode > 0 ? previousCode + 1 : 1;
+  const hasPrevious = Number.isSafeInteger(previousCode) && previousCode > 0;
+  const versionCode = hasPrevious ? previousCode + 1 : 1;
+  if (!hasPrevious) return { versionCode, versionName: "1.0.0" };
   const source = typeof previous === "object" && typeof previous?.versionName === "string"
     ? previous.versionName
     : "1.0.0";
@@ -97,7 +99,9 @@ export function nextBuildVersion(previous = {}) {
 
 export function permissionManifestLines(permissions = []) {
   const names = [...new Set(permissions.map(key => PERMISSIONS[key]).filter(Boolean))];
+  if (permissions.includes("LOCATION_PRECISE") && !names.includes(PERMISSIONS.LOCATION_APPROXIMATE)) names.push(PERMISSIONS.LOCATION_APPROXIMATE);
   if (!names.includes(PERMISSIONS.INTERNET)) names.push(PERMISSIONS.INTERNET);
+  if (!names.includes(PERMISSIONS.NETWORK)) names.push(PERMISSIONS.NETWORK);
   return names.map(name => '<uses-permission android:name="' + name + '" />');
 }
 
