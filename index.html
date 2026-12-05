@@ -347,8 +347,8 @@ html[data-glass="1"] .ind{background:linear-gradient(165deg,rgba(var(--accent-rg
    <summary>Gelişmiş ayarlar · Yönetici bağlantısı ve paket kimliği</summary>
    <div class="advanced-body">
     <label>Android paket kimliği<input class="field" id="buildPackageName" value="com.zuno.newapp" maxlength="180"></label>
-    <label>Build backend URL<input class="field" id="backendUrl" placeholder="Yönetici tarafından tanımlanır"></label>
-    <label>Build API anahtarı<input class="field" id="buildApiKey" type="password" autocomplete="off" placeholder="Yönetici tarafından tanımlanır"></label>
+    <label>Build backend URL<input class="field" id="backendUrl" placeholder="https://zuno-apk-builder.mm2ultimatehub.workers.dev"></label>
+    <label>Build API anahtarı<input class="field" id="buildApiKey" type="password" autocomplete="off" placeholder="Cloudflare Worker erişim anahtarı"></label>
     <button class="btn secondary" type="button" onclick="checkBuilderConnection()">Build servisi bağlantısını denetle</button>
     <div class="build-info">Bu bağlantı bir kez yönetici tarafından yapılandırıldığında normal kullanımda bu alanları doldurman gerekmez. API anahtarı yalnızca bu sekmede tutulur; kaynak koda veya projeye yazılmaz.</div>
    </div>
@@ -441,7 +441,7 @@ function setupBuild() {
   ).join("") || '<option value="">Henüz proje yok</option>';
 
   const saved = JSON.parse(localStorage.getItem("zunoBuildSettings") || "{}");
-  backendUrl.value = localStorage.getItem("zunoBackendUrl") || "";
+  backendUrl.value = localStorage.getItem("zunoBackendUrl") || "https://zuno-apk-builder.mm2ultimatehub.workers.dev";
   buildApiKey.value = sessionStorage.getItem("zunoBuildApiKey") || "";
   buildAppName.value = saved.appName || active()?.name || "";
   buildAppNameManual = !!saved.appNameManual;
