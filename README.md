@@ -34,9 +34,12 @@ Repository → Settings → Secrets and variables → Actions içinde şu secret
 Keystore ve parolaları kaynak koda koymayın. Bu keystore kaybolursa veya değiştirilirse mevcut uygulamanın üzerine güncelleme imzalanamaz; anahtarı güvenli yedekleyin.
 
 ## Güncelleme kontrolü
+
 Android paketindeki sürüm meta verisi workflow tarafından `0.2.<run_number>` olarak damgalanır; Android versionCode da her workflow çalışmasında artar. Uygulamanın güncelleme ekranı GitHub Releases API'deki son yayını kontrol eder ve Release içindeki APK varlığını arar.
 
-APK'nın mevcut kurulumun üzerine yüklenebilmesi için aynı package ID (`com.mm2ultimatehub.zunoapk`) ve **aynı release imza sertifikası** gerekir. Android yükleme onayı kullanıcıdan istenir; uygulama bu akışta sessizce APK kurmaz.
+Android APK'da güncelleme düğmesi yerel `ZunoUpdater` Capacitor eklentisini kullanır. APK Android DownloadManager ile uygulama klasörüne indirilir; indirme durumu ve ilerlemesi ekranda gösterilir. Kurulumdan önce indirilen dosyanın SHA-256 özeti GitHub Release asset metadata'sıyla karşılaştırılır. Özet uyuşmazsa kurulum engellenir. Doğrulama geçerse Android paket yükleyicisi açılır. Android 8 ve üzeri sürümlerde ilk kullanımda ZUNO için “Bu kaynaktan uygulama yüklemeye izin ver” izni gerekebilir; kullanıcı bu izni verip güncelleme düğmesine yeniden basar. Kurulum onayını her zaman Android gösterir; sessiz kurulum yapılmaz. Web/PWA sürümünde normal GitHub APK indirme bağlantısı kullanılır.
+
+APK'nın mevcut kurulumun üzerine yüklenebilmesi için aynı package ID (`com.mm2ultimatehub.zunoapk`) ve **aynı release imza sertifikası** gerekir. Workflow yeni imzayı hem yapılandırılmış keystore hem de son yayınlanmış APK ile karşılaştırarak kontrol eder.
 
 ## Kullanıcı projelerini gerçek APK'ya dönüştürme
 
