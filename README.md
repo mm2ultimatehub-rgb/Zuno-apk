@@ -56,4 +56,4 @@ Version name ve version code her uygulama için otomatik artırılır. Build ser
 **Dağıtım durumu:** Builder API kaynak kodu ve Docker doğrulamaları repoda. Gerçek APK build ekranının çalışması için Render web servisi, kalıcı disk, `BUILD_API_KEY` ve CORS origin listesi yönetici tarafından bir kez yapılandırılmalıdır. Bu dağıtım henüz yapılmadı.
  
 ## Güvenlik
-API anahtarlarını, keystore dosyasını veya parolalarını HTML/JavaScript içine ya da commit'e eklemeyin. Yalnızca GitHub Actions secrets kullanın.
+API anahtarlarını veya imza parolalarını HTML/JavaScript içine ya da commit'e eklemeyin. Resmî ZUNO APK imza anahtarı GitHub Actions secrets içinde; kullanıcı uygulamalarının ayrı anahtarları Builder API kalıcı diskinde saklanır.
