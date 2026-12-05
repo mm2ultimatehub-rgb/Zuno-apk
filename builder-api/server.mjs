@@ -116,7 +116,8 @@ function appendLog(job, text) {
   const secrets = [
     process.env.ZUNO_KEYSTORE_PASSWORD,
     process.env.ZUNO_KEY_PASSWORD,
-    process.env.ZUNO_KEYSTORE_BASE64
+    process.env.ZUNO_KEYSTORE_BASE64,
+    job?.signingKey?.password
   ].filter(Boolean);
   let clean = String(text);
   for (const secret of secrets) clean = clean.split(secret).join("[redacted]");
