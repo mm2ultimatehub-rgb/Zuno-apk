@@ -336,7 +336,8 @@ async function internalJob(request, env, id, suffix) {
       packageName: job.packageName,
       packageHash: job.packageHash,
       buildConfig: spec ? await spec.json().then(value => value.buildConfig) : null,
-      sourceBytes: job.sourceBytes
+      sourceBytes: job.sourceBytes,
+      hasAppIcon: Boolean(job.appIconKey)
     });
   }
 
