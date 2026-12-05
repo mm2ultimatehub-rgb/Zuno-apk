@@ -13,7 +13,7 @@ Repository → Settings → Pages → Deploy from a branch → `main` / `/(root)
 - Taslakların cihaz tarayıcısında saklanması
 - PWA kabuğu ve temel çevrimdışı önbellek
 
-**Önemli:** GitHub Pages tarayıcı arayüzü Android SDK/Gradle çalıştırmaz. Bu nedenle ZUNO uygulamasının kendi APK'sı GitHub Actions ile; kullanıcının seçtiği çalışma projesinin APK'sı ise ayrı `builder-api` servisiyle derlenir. Özel APK Builder altyapısı GitHub Actions üzerinde çalışır. Küçük bir Cloudflare Worker istekleri doğrular, yüklenen proje dosyalarını özel Workers KV alanında tutar ve yalnızca yetkili derleme workflow'unu başlatır. Android SDK / Gradle derlemesi GitHub'ın geçici runner'ında yapılır; Render sunucusu kullanılmaz.
+**Önemli:** GitHub Pages tarayıcı arayüzü Android SDK/Gradle çalıştırmaz. ZUNO'nun kendi APK'sı da kullanıcı projelerinin APK'ları da GitHub Actions üzerinde derlenir. Özel APK Builder akışında Cloudflare Worker yalnızca güvenli dosya aktarımı, yetkilendirme ve iş başlatma görevini üstlenir; Android SDK/Gradle GitHub'ın geçici runner'ında çalışır. Küçük bir Cloudflare Worker istekleri doğrular, yüklenen proje dosyalarını özel Workers KV alanında tutar ve yalnızca yetkili derleme workflow'unu başlatır. Android SDK / Gradle derlemesi GitHub'ın geçici runner'ında yapılır; Render sunucusu kullanılmaz.
 
 ## Gerçek, imzalı Android Release APK
 Workflow: [ZUNO Android Release APK](.github/workflows/build-android.yml)
@@ -56,7 +56,7 @@ Derleme akışı:
 - [Cloudflare Worker gateway](cloudflare/builder-worker.js)
 - [Builder yapılandırma ve testleri](builder-api/)
 
-**Bir defalık yönetici kurulumu:** Cloudflare hesabında Workers KV namespace `ZUNO APK Builder`'ı Worker'a bağlamak; Worker'a KV binding `BUILDS`, `GITHUB_TOKEN` ve `BUILDER_ACCESS_KEY` secret'larını bağlamak gerekir. GitHub token yalnızca bu repoda Actions: read/write yetkisine sahip olmalı. Token tarayıcıya veya kaynak koda konmaz. Worker kurulumu yapılmadan build ekranı APK üretmez.
+**Bir defalık yönetici kurulumu:** Cloudflare'da oluşturulmuş `ZUNO APK Builder` KV namespace'i Worker'a `BUILDS` adıyla bağlandı. Kalan tek seferlik kurulum: Worker secrets bölümüne `GITHUB_TOKEN` ve `BUILDER_ACCESS_KEY` eklemek. GitHub token yalnızca bu repoda Actions: read/write yetkisine sahip olmalı. Token tarayıcıya veya kaynak koda konmaz. Worker kurulumu yapılmadan build ekranı APK üretmez.
 
 Kaynak ZIP'inde `index.html` bulunmalı; React/Vite projelerinde production `dist/` klasörünü ZIP'le. Bu sürüm ham React/Vite kaynak kodunu npm script'leri çalıştırarak derlemez. İzinleri manifest'e eklemek tek başına kamera/mikrofon/konum özelliği oluşturmaz; proje kodu da bu özellikleri uygulamalı ve gerektiğinde Android çalışma zamanı izni istemelidir. YouTube/Vimeo gömme izinleri ve medya kullanım hakları kullanıcıya aittir.
 
