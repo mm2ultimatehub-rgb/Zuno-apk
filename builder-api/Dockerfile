@@ -25,6 +25,9 @@ COPY builder-api/package.json ./package.json
 RUN npm install --omit=dev --no-audit --no-fund
 COPY builder-api/server.mjs ./server.mjs
 COPY builder-api/verification.mjs ./verification.mjs
+COPY builder-api/build-config.mjs ./build-config.mjs
+COPY builder-api/GenerateIcons.java ./GenerateIcons.java
+RUN javac GenerateIcons.java
 
 ENV PORT=10000
 EXPOSE 10000
