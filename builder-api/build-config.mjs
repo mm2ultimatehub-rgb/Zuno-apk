@@ -178,7 +178,7 @@ export function createLaunchScript(launch, appName) {
     '  skip.className = "skip"; skip.type = "button"; skip.textContent = "Atla";',
     '  skip.addEventListener("click", remove, {once:true});',
     '  screen.append(skip); shadow.append(style, screen); document.body.append(host);',
-    '  if (config.mode === "brand") setTimeout(remove, 2200);',
+    '  if (config.mode === "brand" || config.mode === "image" || config.mode === "youtube" || config.mode === "vimeo") setTimeout(remove, config.durationSeconds * 1000);',
     '};',
     'if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount, {once:true}); else mount();',
     '})();'
