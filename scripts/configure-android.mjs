@@ -39,7 +39,7 @@ if (!manifest.includes(permission)) {
     throw new Error("AndroidManifest.xml içinde application etiketi bulunamadı.");
   }
   manifest = manifest.slice(0, applicationTag)
-    + "    " + permission + "\\n    "
+    + "    " + permission + "\n    "
     + manifest.slice(applicationTag);
   await writeFile(manifestPath, manifest, "utf8");
 }
