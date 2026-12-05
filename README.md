@@ -13,7 +13,7 @@ Repository → Settings → Pages → Deploy from a branch → `main` / `/(root)
 - Taslakların cihaz tarayıcısında saklanması
 - PWA kabuğu ve temel çevrimdışı önbellek
 
-**Önemli:** GitHub Pages tarayıcı arayüzü Android SDK/Gradle çalıştırmaz. Bu nedenle ZUNO uygulamasının kendi APK'sı GitHub Actions ile; kullanıcının seçtiği çalışma projesinin APK'sı ise ayrı `builder-api` servisiyle derlenir. Builder API'nin kaynak kodu ve Docker imajı repodadır; gerçek kullanım için Render gibi Android SDK çalıştırabilecek, yeterli belleğe ve kalıcı diske sahip bir sunucuya dağıtılması gerekir.
+**Önemli:** GitHub Pages tarayıcı arayüzü Android SDK/Gradle çalıştırmaz. Bu nedenle ZUNO uygulamasının kendi APK'sı GitHub Actions ile; kullanıcının seçtiği çalışma projesinin APK'sı ise ayrı `builder-api` servisiyle derlenir. Özel APK Builder altyapısı GitHub Actions üzerinde çalışır. Küçük bir Cloudflare Worker istekleri doğrular, yüklenen proje dosyalarını özel R2 alanında tutar ve yalnızca yetkili derleme workflow'unu başlatır. Android SDK / Gradle derlemesi GitHub'ın geçici runner'ında yapılır; Render sunucusu kullanılmaz.
 
 ## Gerçek, imzalı Android Release APK
 Workflow: [ZUNO Android Release APK](.github/workflows/build-android.yml)
@@ -36,24 +36,29 @@ APK'nın mevcut kurulumun üzerine yüklenebilmesi için aynı package ID (`com.
 
 ## Kullanıcı projelerini gerçek APK'ya dönüştürme
 
-Build ekranı artık sihirbaz olarak çalışır:
+Build ekranı bir sihirbaz olarak çalışır:
 1. Çalışma alanındaki projeyi seç veya hazır web çıktısı ZIP'ini yükle.
-2. Uygulama adını belirle; paket kimliği otomatik hazırlanır.
-3. İhtiyaç duyulan Android izinlerini seç.
-4. Açılış deneyimini seç: animasyonlu marka ekranı, kendi görselin, kendi videon, YouTube, Vimeo veya doğrudan açılış.
-5. İsteğe bağlı özel uygulama simgesi ekle ve imzalı APK oluştur.
+2. Uygulama adını ve isteğe bağlı PNG/JPG simgesini belirle.
+3. Android izinlerini seç.
+4. Açılış deneyimini belirle: marka animasyonu, kendi görselin/video dosyan, YouTube, Vimeo veya doğrudan açılış.
+5. İmzalı Release APK oluştur.
 
-Version name ve version code her uygulama için otomatik artırılır. Build servisi her paket kimliği için ayrı bir Release imza anahtarı oluşturur ve sonraki güncellemelerde aynı anahtarı kullanır. Anahtarlar `BUILD_DATA_DIR/signing-keys/` altında tutulduğu için Render'da kalıcı disk zorunludur. Bu diskin kaybolması uygulama güncellemelerini bozabilir; yedeklenmelidir.
+Derleme akışı:
+- Tarayıcı, proje ZIP'ini ve isteğe bağlı görsel/video/simge dosyalarını Cloudflare Worker'a ayrı ayrı yükler.
+- Worker dosyaları herkese açık olmayan R2 bucket'ında saklar ve GitHub Actions `workflow_dispatch` olayını tetikler.
+- GitHub Actions runner'ı ZIP'i güvenli şekilde açar, Capacitor Android kabuğunu üretir ve Release APK'yı derler.
+- Her Android paket kimliği için ayrı imza anahtarı bir kez oluşturulur. Keystore ve parolası özel R2 alanında tutulur; sonraki güncellemelerde aynı anahtar kullanılır.
+- APK imzası, paket kimliği, versionName/versionCode ve SHA-256 doğrulanır. APK özel R2 alanına aktarılır; yalnızca yetkili kullanıcı kendi build indirmesini alabilir.
 
-- Backend kaynakları: [builder-api](builder-api/)
-- Container: [builder-api/Dockerfile](builder-api/Dockerfile)
-- Kurulum ve API yapılandırması: [builder-api/README.md](builder-api/README.md)
-- Arayüzde backend URL ve API anahtarı yalnızca gelişmiş yönetici ayarlarında bulunur.
-- Kaynak ZIP'inde `index.html` olmalı. React/Vite projelerinde production `dist/` klasörünü ZIP'le; bu sürüm ham React/Vite kaynak kodunu derlemez.
-- İzinleri manifest'e eklemek tek başına kamera/mikrofon/konum özelliği oluşturmaz. Proje kodu özelliği uygulamalı ve Android çalışma zamanı iznini istemelidir.
-- YouTube/Vimeo açılış videoları internete ve video sahibinin gömme iznine bağlıdır. Yüklenen/harici medya için gerekli kullanım hakları kullanıcıya aittir.
+**Altyapı dosyaları**
+- [GitHub Actions build workflow](.github/workflows/build-user-app.yml)
+- [Actions build script](scripts/build-user-app.mjs)
+- [Cloudflare Worker gateway](cloudflare/builder-worker.js)
+- [Builder yapılandırma ve testleri](builder-api/)
 
-**Dağıtım durumu:** Builder API kaynak kodu ve Docker doğrulamaları repoda. Gerçek APK build ekranının çalışması için Render web servisi, kalıcı disk, `BUILD_API_KEY` ve CORS origin listesi yönetici tarafından bir kez yapılandırılmalıdır. Bu dağıtım henüz yapılmadı.
- 
+**Bir defalık yönetici kurulumu:** Cloudflare hesabında R2'yi etkinleştirip `zuno-apk-builds` bucket'ını oluşturmak; Worker'a R2 binding `BUILDS`, `GITHUB_TOKEN` ve `BUILDER_ACCESS_KEY` secret'larını bağlamak gerekir. GitHub token yalnızca bu repoda Actions: read/write yetkisine sahip olmalı. Token tarayıcıya veya kaynak koda konmaz. Worker kurulumu yapılmadan build ekranı APK üretmez.
+
+Kaynak ZIP'inde `index.html` bulunmalı; React/Vite projelerinde production `dist/` klasörünü ZIP'le. Bu sürüm ham React/Vite kaynak kodunu npm script'leri çalıştırarak derlemez. İzinleri manifest'e eklemek tek başına kamera/mikrofon/konum özelliği oluşturmaz; proje kodu da bu özellikleri uygulamalı ve gerektiğinde Android çalışma zamanı izni istemelidir. YouTube/Vimeo gömme izinleri ve medya kullanım hakları kullanıcıya aittir.
+
 ## Güvenlik
-API anahtarlarını veya imza parolalarını HTML/JavaScript içine ya da commit'e eklemeyin. Resmî ZUNO APK imza anahtarı GitHub Actions secrets içinde; kullanıcı uygulamalarının ayrı anahtarları Builder API kalıcı diskinde saklanır.
+GitHub fine-grained token, Builder erişim anahtarı ve her uygulamanın keystore parolası yalnızca Cloudflare Worker secrets / özel R2 alanında saklanır. Bunları HTML/JavaScript içine veya Git commit'lerine eklemeyin.
