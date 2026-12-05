@@ -102,7 +102,10 @@ export function permissionManifestLines(permissions = []) {
   if (permissions.includes("LOCATION_PRECISE") && !names.includes(PERMISSIONS.LOCATION_APPROXIMATE)) names.push(PERMISSIONS.LOCATION_APPROXIMATE);
   if (!names.includes(PERMISSIONS.INTERNET)) names.push(PERMISSIONS.INTERNET);
   if (!names.includes(PERMISSIONS.NETWORK)) names.push(PERMISSIONS.NETWORK);
-  return names.map(name => '<uses-permission android:name="' + name + '" />');
+  const mediaSelected = permissions.some(key => ["PHOTOS", "VIDEOS", "AUDIO_FILES"].includes(key));
+  const lines = names.map(name => '<uses-permission android:name="' + name + '" />');
+  if (mediaSelected) lines.push('<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />');
+  return lines;
 }
 
 export function createLaunchScript(launch, appName) {
