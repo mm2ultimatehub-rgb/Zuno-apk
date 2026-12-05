@@ -11,7 +11,7 @@ The public web UI does not run Gradle in the browser and does not embed a GitHub
 
 ## One-time setup
 
-1. Enable Workers KV in the Cloudflare Dashboard and create a private namespace named `zuno-apk-builds`.
+1. Enable Workers KV in the Cloudflare Dashboard and use the already-created private namespace `ZUNO APK Builder` (ID `65bba361cf5b4ad59756065a47899e59`).
 2. Deploy `cloudflare/builder-worker.js` as `zuno-apk-builder` and bind the namespace as Workers KV binding `BUILDS`.
 3. Add Worker secrets:
    - `GITHUB_TOKEN`: fine-grained GitHub token scoped only to `mm2ultimatehub-rgb/Zuno-apk`, with Actions read/write.
@@ -41,7 +41,7 @@ The builder supports optional PNG/JPG launcher icons, selected Android manifest 
 
 ## Troubleshooting
 
-- `Workers KV storage is not enabled`: enable Workers KV in the Cloudflare Dashboard and bind the namespace as `BUILDS`.
+- `Private Workers KV storage is not bound`: check the Worker's `BUILDS` KV binding.
 - `GITHUB_TOKEN is not configured`: add a repository-scoped fine-grained token as a Worker secret.
 - `Builder access key`: this key belongs in the app's advanced build settings only; never add it to committed HTML.
 - Build status and logs are stored in the private Workers KV job metadata; the APK download endpoint checks the same Builder key.
