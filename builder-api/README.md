@@ -1,6 +1,6 @@
 # ZUNO User APK Builder — GitHub Actions edition
 
-The public web UI does not run Gradle in the browser and does not embed a GitHub token. A small Cloudflare Worker authenticates the owner, streams project files into a private R2 bucket and dispatches the repository workflow. GitHub Actions creates the Android Release APK on an ephemeral runner.
+The public web UI does not run Gradle in the browser and does not embed a GitHub token. A small Cloudflare Worker authenticates the owner, streams project files into a private Workers KV bucket and dispatches the repository workflow. GitHub Actions creates the Android Release APK on an ephemeral runner.
 
 ## Components
 
@@ -11,8 +11,8 @@ The public web UI does not run Gradle in the browser and does not embed a GitHub
 
 ## One-time setup
 
-1. Enable R2 in the Cloudflare Dashboard and create a private bucket named `zuno-apk-builds`.
-2. Deploy `cloudflare/builder-worker.js` as `zuno-apk-builder` and bind the bucket as R2 binding `BUILDS`.
+1. Enable Workers KV in the Cloudflare Dashboard and create a private bucket named `zuno-apk-builds`.
+2. Deploy `cloudflare/builder-worker.js` as `zuno-apk-builder` and bind the bucket as Workers KV binding `BUILDS`.
 3. Add Worker secrets:
    - `GITHUB_TOKEN`: fine-grained GitHub token scoped only to `mm2ultimatehub-rgb/Zuno-apk`, with Actions read/write.
    - `BUILDER_ACCESS_KEY`: a long random access key used by the private build UI.
@@ -23,7 +23,7 @@ The GitHub token is kept in the Worker and never sent to the browser. The Worker
 
 ## Upload and storage
 
-Project ZIPs are streamed to R2 through separate requests rather than embedded as base64 or placed in a public GitHub Release. The source archive must be at most 40 MB; extracted content is capped at 160 MB and 2,000 files. ZIP traversal paths and symlinks are rejected. Source ZIP and optional launch assets are removed from R2 after a successful or failed build. APK results are private and require the Builder access key to download.
+Project ZIPs are streamed to Workers KV through separate requests rather than embedded as base64 or placed in a public GitHub Release. The source archive must be at most 20 MiB; extracted content is capped at 160 MB and 2,000 files. ZIP traversal paths and symlinks are rejected. Source ZIP and optional launch assets are removed from Workers KV after a successful or failed build. APK results are private and require the Builder access key to download.
 
 The bucket also holds version counters and app-specific PKCS#12 keystores. Each Android package ID gets a different signing key; the key is reused for every later build with that package ID. Preserve this bucket and keep an independent secure backup of the signing objects. Deleting it can make installed apps impossible to update with a compatible signature.
 
@@ -41,7 +41,7 @@ The builder supports optional PNG/JPG launcher icons, selected Android manifest 
 
 ## Troubleshooting
 
-- `R2 storage is not enabled`: enable R2 in the Cloudflare Dashboard and bind the bucket as `BUILDS`.
+- `Workers KV storage is not enabled`: enable Workers KV in the Cloudflare Dashboard and bind the bucket as `BUILDS`.
 - `GITHUB_TOKEN is not configured`: add a repository-scoped fine-grained token as a Worker secret.
 - `Builder access key`: this key belongs in the app's advanced build settings only; never add it to committed HTML.
-- Build status and logs are stored in the private R2 job metadata; the APK download endpoint checks the same Builder key.
+- Build status and logs are stored in the private Workers KV job metadata; the APK download endpoint checks the same Builder key.
