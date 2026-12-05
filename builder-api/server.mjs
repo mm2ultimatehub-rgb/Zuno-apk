@@ -20,6 +20,8 @@ const DATA_DIR = process.env.BUILD_DATA_DIR || path.join(os.tmpdir(), "zuno-buil
 const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
 const OUTPUT_DIR = path.join(DATA_DIR, "outputs");
 const VERSION_FILE = path.join(DATA_DIR, "versions.json");
+const SIGNING_KEY_DIR = path.join(DATA_DIR, "signing-keys");
+const SIGNING_KEYS_FILE = path.join(DATA_DIR, "signing-keys.json");
 const MAX_UPLOAD_BYTES = 40 * 1024 * 1024;
 const MAX_EXPANDED_BYTES = 160 * 1024 * 1024;
 const MAX_FILES = 2000;
@@ -31,10 +33,12 @@ const queue = [];
 const lastVersionByPackage = new Map();
 const signerByPackage = new Map();
 const lastVersionNameByPackage = new Map();
+const signingKeyByPackage = new Map();
 let workerRunning = false;
 
 await fsp.mkdir(UPLOAD_DIR, { recursive: true });
 await fsp.mkdir(OUTPUT_DIR, { recursive: true });
+await fsp.mkdir(SIGNING_KEY_DIR, { recursive: true, mode: 0o700 });
 try {
   const savedVersions = JSON.parse(await fsp.readFile(VERSION_FILE, "utf8"));
   for (const [packageName, saved] of Object.entries(savedVersions)) {
@@ -52,6 +56,16 @@ try {
   }
 } catch (error) {
   if (error.code !== "ENOENT") console.error("Could not load persisted version counters:", error.message);
+}
+try {
+  const savedKeys = JSON.parse(await fsp.readFile(SIGNING_KEYS_FILE, "utf8"));
+  for (const [packageName, key] of Object.entries(savedKeys)) {
+    if (!safeProjectId(packageName) || !/^[a-f0-9]{64}\.p12$/i.test(key?.fileName || "") ||
+        typeof key?.password !== "string" || key.password.length < 32) continue;
+    signingKeyByPackage.set(packageName, { fileName: key.fileName, alias: "zuno", password: key.password });
+  }
+} catch (error) {
+  if (error.code !== "ENOENT") console.error("Could not load persisted app signing keys:", error.message);
 }
 
 app.disable("x-powered-by");
@@ -256,8 +270,51 @@ async function copyWebFiles(source, target) {
 }
 
 function signingConfigured() {
-  return Boolean(process.env.ZUNO_KEYSTORE_BASE64 && process.env.ZUNO_KEYSTORE_PASSWORD &&
-    process.env.ZUNO_KEY_ALIAS && process.env.ZUNO_KEY_PASSWORD);
+  return true;
+}
+
+async function persistSigningKeys() {
+  const state = Object.fromEntries(signingKeyByPackage);
+  const temp = SIGNING_KEYS_FILE + ".tmp";
+  await fsp.writeFile(temp, JSON.stringify(state, null, 2), { mode: 0o600 });
+  await fsp.rename(temp, SIGNING_KEYS_FILE);
+}
+
+async function ensureAppSigningKey(packageName) {
+  const existing = signingKeyByPackage.get(packageName);
+  if (existing) {
+    const existingPath = path.join(SIGNING_KEY_DIR, existing.fileName);
+    try {
+      await fsp.access(existingPath);
+      return { ...existing, path: existingPath };
+    } catch {
+      throw new Error("Bu uygulamanın daha önce oluşturulan imza anahtarı kalıcı diskte bulunamadı. Eski anahtar olmadan mevcut APK üzerine güncelleme imzalanamaz.");
+    }
+  }
+
+  const fileName = crypto.createHash("sha256").update(packageName).digest("hex") + ".p12";
+  const keyPath = path.join(SIGNING_KEY_DIR, fileName);
+  const password = crypto.randomBytes(32).toString("base64url");
+  const alias = "zuno";
+  await run("keytool", [
+    "-genkeypair", "-noprompt", "-storetype", "PKCS12",
+    "-keystore", keyPath,
+    "-storepass:env", "ZUNO_GENERATED_KEY_PASSWORD",
+    "-keypass:env", "ZUNO_GENERATED_KEY_PASSWORD",
+    "-alias", alias, "-keyalg", "RSA", "-keysize", "2048",
+    "-validity", "10000", "-dname", "CN=ZUNO Generated App, O=ZUNO App Builder, C=US"
+  ], { cwd: DATA_DIR, env: { ZUNO_GENERATED_KEY_PASSWORD: password } });
+  await fsp.chmod(keyPath, 0o600);
+  const record = { fileName, alias, password };
+  signingKeyByPackage.set(packageName, record);
+  try {
+    await persistSigningKeys();
+  } catch (error) {
+    signingKeyByPackage.delete(packageName);
+    await fsp.rm(keyPath, { force: true }).catch(() => {});
+    throw error;
+  }
+  return { ...record, path: keyPath };
 }
 
 async function applyPermissions(workDir, permissions) {
@@ -384,26 +441,25 @@ async function buildJob(job) {
       appendLog(job, "Özel uygulama simgesi Android yoğunluklarına göre hazırlandı.\n");
     }
 
-    if (job.profile === "release") {
-      if (!signingConfigured()) {
-        throw new Error("Release imzası yapılandırılmamış. Render Environment içinde ZUNO_KEYSTORE_BASE64, ZUNO_KEYSTORE_PASSWORD, ZUNO_KEY_ALIAS ve ZUNO_KEY_PASSWORD secrets değerlerini mevcut ZUNO release keystore ile aynı olacak şekilde tanımla. Sohbete veya kaynak koda ekleme.");
-      }
-      const keyPath = path.join(workDir, "android", "app", "zuno-release.keystore");
-      const keyBytes = Buffer.from(process.env.ZUNO_KEYSTORE_BASE64.replace(/\s/g, ""), "base64");
-      if (keyBytes.length < 128) throw new Error("ZUNO_KEYSTORE_BASE64 geçerli bir keystore gibi görünmüyor.");
-      await fsp.writeFile(keyPath, keyBytes, { mode: 0o600 });
-      await configureGradle(workDir, job.profile, job.versionName, job.versionCode);
-    } else {
-      await configureGradle(workDir, job.profile, job.versionName, job.versionCode);
-    }
+    const signingKey = await ensureAppSigningKey(job.packageName);
+    const keyPath = path.join(workDir, "android", "app", "zuno-release.keystore");
+    await fsp.copyFile(signingKey.path, keyPath);
+    await fsp.chmod(keyPath, 0o600);
+    job.signingKey = signingKey;
+    await configureGradle(workDir, job.profile, job.versionName, job.versionCode);
 
-    const gradleTask = job.profile === "release" ? "assembleRelease" : "assembleDebug";
-    appendLog(job, "Android " + job.profile.toUpperCase() + " APK derleniyor...\n");
+    const gradleTask = "assembleRelease";
+    appendLog(job, "Uygulamaya özel Release anahtarı hazırlanıyor ve APK derleniyor...\n");
     await fsp.chmod(path.join(workDir, "android", "gradlew"), 0o755);
     await run("./gradlew", ["--no-daemon", gradleTask], {
       cwd: path.join(workDir, "android"),
       timeoutMs: BUILD_TIMEOUT_MS,
-      env: { GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx1536m" },
+      env: {
+        GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx1536m",
+        ZUNO_KEYSTORE_PASSWORD: signingKey.password,
+        ZUNO_KEY_ALIAS: signingKey.alias,
+        ZUNO_KEY_PASSWORD: signingKey.password
+      },
       onOutput: value => appendLog(job, value)
     });
 
@@ -421,7 +477,9 @@ async function buildJob(job) {
       const apkCert = extractApkSignerFingerprint(signerReport);
       const keyReport = await run("keytool", ["-list", "-v", "-keystore",
         path.join(workDir, "android", "app", "zuno-release.keystore"),
-        "-alias", process.env.ZUNO_KEY_ALIAS, "-storepass:env", "ZUNO_KEYSTORE_PASSWORD"], { cwd: workDir });
+        "-alias", job.signingKey.alias, "-storepass:env", "ZUNO_KEYSTORE_PASSWORD"], {
+          cwd: workDir, env: { ZUNO_KEYSTORE_PASSWORD: job.signingKey.password }
+        });
       const keyCert = extractKeystoreFingerprint(keyReport);
       if (!apkCert || !keyCert || apkCert !== keyCert) {
         throw new Error("Üretilen APK imza sertifikası sunucudaki release keystore ile eşleşmiyor.");
@@ -562,9 +620,6 @@ app.post("/api/builds", requireAuth, upload.fields([
     }
     if (iconFile && !/^image\/(png|jpeg)$/i.test(iconFile.mimetype || "")) {
       throw new Error("Uygulama simgesi PNG veya JPG olmalı.");
-    }
-    if (profile === "release" && !signingConfigured()) {
-      throw new Error("Release imzası sunucuda ayarlanmamış. Sunucu yöneticisi aynı ZUNO release keystore secret değerlerini tanımlamalı.");
     }
     if (queue.length + (workerRunning ? 1 : 0) >= MAX_QUEUE) {
       throw new Error("Build kuyruğu dolu. Birkaç dakika sonra tekrar dene.");
