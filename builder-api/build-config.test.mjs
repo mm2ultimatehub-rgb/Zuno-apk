@@ -73,3 +73,10 @@ test("builds a launch overlay script safely and leaves no overlay for none mode"
   assert.match(script, /DOMContentLoaded/);
   assert.doesNotMatch(script, /App <\/script>/);
 });
+
+test("validates a bounded splash duration and automatically closes image launches", () => {
+  assert.equal(validateBuildConfig({ launch: { mode: "image", asset: "zuno-launch-asset.png", durationSeconds: 6 } }).launch.durationSeconds, 6);
+  assert.throws(() => validateBuildConfig({ launch: { mode: "brand", durationSeconds: 99 } }), /2 ile 15 saniye/);
+  const script = createLaunchScript({ mode: "image", asset: "zuno-launch-asset.png", durationSeconds: 6 }, "Sunset");
+  assert.match(script, /config\.durationSeconds \* 1000/);
+});
