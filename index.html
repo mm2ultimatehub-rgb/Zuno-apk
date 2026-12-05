@@ -352,6 +352,8 @@ async function handleZunoUpdateDownload(event){
  event.preventDefault();
  if(zunoUpdateBusy)return;
  const release=zunoLatestRelease;
+ const savedTag=localStorage.getItem('zunoApkUpdateTag');
+ if(savedTag!==(release?.tag_name||'')){zunoUpdateDownloadId=null;localStorage.removeItem('zunoApkUpdateDownloadId');localStorage.setItem('zunoApkUpdateTag',release?.tag_name||'')}
  const apk=(release?.assets||[]).find(asset=>/\\.apk$/i.test(asset.name)&&asset.state==='uploaded');
  if(!apk){details.textContent='İndirilecek APK varlığı bulunamadı.';return}
  if(!/^sha256:[a-f0-9]{64}$/i.test(apk.digest||'')){
