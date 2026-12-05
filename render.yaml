@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: zuno-apk-builder
+    runtime: docker
+    repo: https://github.com/mm2ultimatehub-rgb/Zuno-apk.git
+    branch: main
+    dockerContext: .
+    dockerfilePath: ./builder-api/Dockerfile
+    plan: 2c-4g
+    region: frankfurt
+    healthCheckPath: /health
+    autoDeploy: true
+    disk:
+      name: zuno-builder-data
+      mountPath: /var/data
+      sizeGB: 10
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: BUILD_DATA_DIR
+        value: /var/data
+      - key: BUILD_API_KEY
+        generateValue: true
