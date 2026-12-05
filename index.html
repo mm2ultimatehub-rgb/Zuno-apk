@@ -263,9 +263,16 @@ html[data-glass="1"] .ind{background:linear-gradient(165deg,rgba(var(--accent-rg
  <div class="card build-step">
   <div class="build-step-head"><span class="build-step-number">01</span><div><b>Kaynak dosyaların</b><p>Hazır bir ZIP yükle veya çalışma alanındaki projeyi seç. React/Vite projelerinde önce production <code>dist</code> klasörünü ZIP'le.</p></div></div>
   <label>Çalışma alanındaki proje<select class="field" id="buildProject"></select></label>
-  <button class="build-upload" type="button" onclick="document.getElementById('buildZipFile').click()"><span class="build-upload-icon">＋</span><span><b>Proje ZIP dosyası seç</b><small>HTML, CSS, JavaScript ve hazır web çıktısı · En fazla 40 MB</small></span></button>
+  <button class="build-upload" type="button" onclick="document.getElementById('buildZipFile').click()"><span class="build-upload-icon">＋</span><span><b>Proje ZIP dosyası seç</b><small>Hazır web çıktısı · En fazla 40 MB</small></span></button>
   <input id="buildZipFile" type="file" accept=".zip,application/zip" hidden>
   <small class="build-file-name" id="buildZipName">ZIP seçilmedi · Yukarıdaki projeyi kullanacağız.</small>
+  <div class="build-field-grid" style="margin-top:10px">
+   <button class="build-upload" type="button" onclick="document.getElementById('buildFiles').click()"><span class="build-upload-icon">＋</span><span><b>Dosyaları tek tek seç</b><small>HTML, CSS, JS, görsel, font ve diğer varlıklar</small></span></button>
+   <button class="build-upload" type="button" onclick="document.getElementById('buildFolderInput').click()"><span class="build-upload-icon">▱</span><span><b>Komple klasörü seç</b><small>Proje klasörünün tamamını ekle</small></span></button>
+  </div>
+  <input id="buildFiles" type="file" multiple hidden>
+  <input id="buildFolderInput" type="file" webkitdirectory directory multiple hidden>
+  <small class="build-file-name" id="buildFilesName">Ayrı dosya veya klasör seçilmedi.</small>
   <div class="build-info" style="margin-top:12px">ZIP içindeki giriş dosyası <b>index.html</b> olmalı. React, Vue veya Vite kaynak kodu tek başına değil, derlenmiş web çıktısı olarak yüklenmeli. Kaynak kodunla birlikte bir README ekleyebilirsin.</div>
  </div>
 
@@ -449,8 +456,16 @@ function setupBuild() {
   buildZipFile.onchange = () => {
     buildZipName.textContent = buildZipFile.files?.[0]
       ? buildZipFile.files[0].name + " · " + (buildZipFile.files[0].size / 1024 / 1024).toFixed(2) + " MB"
-      : "ZIP seçilmedi · Yukarıdaki projeyi kullanacağız.";
+      : "ZIP seçilmedi · Ayrı dosyalar veya seçili proje kullanılabilir.";
   };
+  const updateFilesLabel = () => {
+    const files = [...(buildFiles.files || []), ...(buildFolderInput.files || [])];
+    buildFilesName.textContent = files.length
+      ? files.length + " dosya seçildi · " + (files.reduce((sum, file) => sum + file.size, 0) / 1024 / 1024).toFixed(2) + " MB"
+      : "Ayrı dosya veya klasör seçilmedi.";
+  };
+  buildFiles.onchange = updateFilesLabel;
+  buildFolderInput.onchange = updateFilesLabel;
   appIconFile.onchange = () => {
     appIconName.textContent = appIconFile.files?.[0]?.name || "Özel simge seçilmedi · ZUNO varsayılanı kullanılacak.";
   };
@@ -501,6 +516,7 @@ async function startProjectBuild() {
 
   const project = db.projects.find(item => item.id === buildProject.value);
   const sourceZip = buildZipFile.files?.[0] || null;
+  const selectedFiles = [...(buildFiles.files || []), ...(buildFolderInput.files || [])];
   const iconFile = appIconFile.files?.[0] || null;
   const launchFile = ["image", "video"].includes(launchMode) ? (launchAssetFile.files?.[0] || null) : null;
   const base = backendUrl.value.trim().replace(/\/$/, "");
@@ -509,8 +525,8 @@ async function startProjectBuild() {
   const packageName = buildPackageName.value.trim();
   const launchMode = selectedLaunchMode();
 
-  if (!sourceZip && !project) {
-    buildLog.textContent = "Bir ZIP dosyası yükle veya çalışma alanından proje seç.";
+  if (!sourceZip && !selectedFiles.length && !project) {
+    buildLog.textContent = "ZIP yükle, dosyaları seç, klasör ekle veya çalışma alanından proje seç.";
     return;
   }
   if (!appName) {
@@ -530,8 +546,13 @@ async function startProjectBuild() {
     buildLog.textContent = "Build API anahtarı eksik. Bu gizli anahtar yönetici tarafından oturuma tanımlanmalı.";
     return;
   }
-  if (sourceZip && sourceZip.size > 40 * 1024 * 1024) {
-    buildLog.textContent = "ZIP dosyası 40 MB sınırını aşıyor.";
+  const selectedSize = selectedFiles.reduce((sum, file) => sum + file.size, 0);
+  if ((sourceZip?.size || 0) + selectedSize > 40 * 1024 * 1024) {
+    buildLog.textContent = "Kaynak dosyaların toplamı 40 MB sınırını aşıyor.";
+    return;
+  }
+  if (!sourceZip && selectedFiles.length && !selectedFiles.some(file => /(^|\\/)index\\.html?$/i.test(file.webkitRelativePath || file.name))) {
+    buildLog.textContent = "Seçtiğin dosyaların içinde index.html bulunmalı.";
     return;
   }
   if (["image", "video"].includes(launchMode) && !launchFile) {
@@ -546,7 +567,7 @@ async function startProjectBuild() {
     buildLog.textContent = "Geçerli bir Vimeo bağlantısı gir.";
     return;
   }
-  if (!window.JSZip && !sourceZip) {
+  if (!window.JSZip && (!sourceZip || selectedFiles.length)) {
     buildLog.textContent = "ZIP kütüphanesi yüklenemedi. Sayfayı yenileyip tekrar dene.";
     return;
   }
@@ -588,8 +609,13 @@ async function startProjectBuild() {
     let uploadName = sourceZip?.name || (project?.name || appName).replace(/[^a-z0-9_-]/gi, "_") + ".zip";
     if (!sourceZip) {
       const zip = new JSZip();
-      zip.file("zuno-project.json", JSON.stringify({ name: project.name, package: project.package }, null, 2));
-      Object.entries(project.files || {}).forEach(([file, content]) => zip.file(file, String(content)));
+      if (selectedFiles.length) {
+        selectedFiles.forEach(file => zip.file(file.webkitRelativePath || file.name, file));
+        uploadName = appName.replace(/[^a-z0-9_-]/gi, "_") + "-source.zip";
+      } else {
+        zip.file("zuno-project.json", JSON.stringify({ name: project.name, package: project.package }, null, 2));
+        Object.entries(project.files || {}).forEach(([file, content]) => zip.file(file, String(content)));
+      }
       projectBlob = await zip.generateAsync({
         type: "blob", compression: "DEFLATE", compressionOptions: { level: 5 }
       });
