@@ -4,6 +4,8 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { validateBuildConfig, nextBuildVersion, permissionManifestLines, createLaunchScript } from "./build-config.mjs";
 import { pipeline } from "node:stream/promises";
 import express from "express";
 import multer from "multer";
@@ -11,6 +13,7 @@ import yauzl from "yauzl";
 import { extractApkSignerFingerprint, extractKeystoreFingerprint, parseApkMetadata } from "./verification.mjs";
 
 const app = express();
+const API_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 10000);
 const API_KEY = process.env.BUILD_API_KEY || "";
 const DATA_DIR = process.env.BUILD_DATA_DIR || path.join(os.tmpdir(), "zuno-builder");
@@ -27,6 +30,7 @@ const jobs = new Map();
 const queue = [];
 const lastVersionByPackage = new Map();
 const signerByPackage = new Map();
+const lastVersionNameByPackage = new Map();
 let workerRunning = false;
 
 await fsp.mkdir(UPLOAD_DIR, { recursive: true });
@@ -38,6 +42,9 @@ try {
     const versionCode = typeof saved === "number" ? saved : saved?.versionCode;
     if (Number.isSafeInteger(versionCode) && versionCode > 0) {
       lastVersionByPackage.set(packageName, versionCode);
+    }
+    if (typeof saved?.versionName === "string" && /^\d+\.\d+\.\d+$/.test(saved.versionName)) {
+      lastVersionNameByPackage.set(packageName, saved.versionName);
     }
     if (typeof saved?.certificateSha256 === "string" && /^[a-f0-9]{64}$/i.test(saved.certificateSha256)) {
       signerByPackage.set(packageName, saved.certificateSha256.toLowerCase());
@@ -66,7 +73,7 @@ app.use(express.json({ limit: "32kb" }));
 
 const upload = multer({
   dest: UPLOAD_DIR,
-  limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 8, fieldSize: 4096 }
+  limits: { fileSize: MAX_UPLOAD_BYTES, files: 3, fields: 10, fieldSize: 8192 }
 });
 
 function authorized(req) {
@@ -194,6 +201,13 @@ async function findProjectRoot(extracted) {
     await fsp.access(path.join(extracted, "index.html"));
     return extracted;
   } catch {}
+  for (const candidateName of ["dist", "build", "www"]) {
+    const candidate = path.join(extracted, candidateName);
+    try {
+      await fsp.access(path.join(candidate, "index.html"));
+      return candidate;
+    } catch {}
+  }
   const entries = await fsp.readdir(extracted, { withFileTypes: true });
   const dirs = entries.filter(item => item.isDirectory() && !item.name.startsWith("."));
   const files = entries.filter(item => item.isFile());
@@ -217,7 +231,7 @@ async function copyWebFiles(source, target) {
   async function walk(from, to) {
     const entries = await fsp.readdir(from, { withFileTypes: true });
     for (const entry of entries) {
-      if (ignored.has(entry.name) || entry.name === "zuno-project.json") continue;
+      if (ignored.has(entry.name) || entry.name === "zuno-project.json" || entry.name === "zuno-build-config.json") continue;
       const src = path.join(from, entry.name);
       const dst = path.join(to, entry.name);
       if (entry.isSymbolicLink()) continue;
@@ -244,6 +258,35 @@ async function copyWebFiles(source, target) {
 function signingConfigured() {
   return Boolean(process.env.ZUNO_KEYSTORE_BASE64 && process.env.ZUNO_KEYSTORE_PASSWORD &&
     process.env.ZUNO_KEY_ALIAS && process.env.ZUNO_KEY_PASSWORD);
+}
+
+async function applyPermissions(workDir, permissions) {
+  const manifestPath = path.join(workDir, "android", "app", "src", "main", "AndroidManifest.xml");
+  let manifest = await fsp.readFile(manifestPath, "utf8");
+  const lines = permissionManifestLines(permissions);
+  const missing = lines.filter(line => {
+    const name = (line.match(/android:name="([^"]+)"/) || [])[1];
+    return name && !manifest.includes('android:name="' + name + '"');
+  });
+  if (!missing.length) return;
+  const application = manifest.indexOf("<application");
+  if (application < 0) throw new Error("AndroidManifest.xml içinde application etiketi bulunamadı.");
+  manifest = manifest.slice(0, application) + missing.join("\n    ") + "\n    " + manifest.slice(application);
+  await fsp.writeFile(manifestPath, manifest, "utf8");
+}
+
+async function applyLaunchExperience(webDir, launch, appName) {
+  const script = createLaunchScript(launch, appName);
+  if (!script) return;
+  await fsp.writeFile(path.join(webDir, "zuno-launch.js"), script, "utf8");
+  const htmlPath = path.join(webDir, "index.html");
+  let html = await fsp.readFile(htmlPath, "utf8");
+  if (!html.includes("./zuno-launch.js")) {
+    const tag = '<script src="./zuno-launch.js"></script>';
+    if (/<\/body>/i.test(html)) html = html.replace(/<\/body>/i, tag + "\n</body>");
+    else html += "\n" + tag;
+    await fsp.writeFile(htmlPath, html, "utf8");
+  }
 }
 
 async function configureGradle(workDir, profile, versionName, versionCode) {
@@ -292,6 +335,10 @@ async function buildJob(job) {
     const projectRoot = await findProjectRoot(extractDir);
     await fsp.mkdir(webDir, { recursive: true });
     const copied = await copyWebFiles(projectRoot, webDir);
+    if (job.launchAssetPath) {
+      await fsp.copyFile(job.launchAssetPath, path.join(webDir, job.buildConfig.launch.asset));
+    }
+    await applyLaunchExperience(webDir, job.buildConfig.launch, job.appName);
     appendLog(job, copied + " web dosyası Android uygulamasına hazırlanıyor.\n");
 
     const packageJson = {
@@ -324,6 +371,18 @@ async function buildJob(job) {
     await run("npx", ["cap", "sync", "android"], {
       cwd: workDir, onOutput: value => appendLog(job, value)
     });
+    await applyPermissions(workDir, job.buildConfig.permissions);
+    if (job.iconPath) {
+      const iconRes = path.join(workDir, "android", "app", "src", "main", "res");
+      await run("java", ["-cp", API_DIR, "GenerateIcons", job.iconPath, iconRes], {
+        cwd: workDir, onOutput: value => appendLog(job, value)
+      });
+      const manifestPath = path.join(workDir, "android", "app", "src", "main", "AndroidManifest.xml");
+      let manifest = await fsp.readFile(manifestPath, "utf8");
+      manifest = manifest.replace(/\s+android:roundIcon="[^"]*"/, "");
+      await fsp.writeFile(manifestPath, manifest, "utf8");
+      appendLog(job, "Özel uygulama simgesi Android yoğunluklarına göre hazırlandı.\n");
+    }
 
     if (job.profile === "release") {
       if (!signingConfigured()) {
@@ -398,8 +457,10 @@ async function buildJob(job) {
       stream.on("end", () => resolve(hash.digest("hex")));
     });
     const previousVersion = lastVersionByPackage.get(job.packageName);
+    const previousVersionName = lastVersionNameByPackage.get(job.packageName);
     const previousSigner = signerByPackage.get(job.packageName);
     lastVersionByPackage.set(job.packageName, job.versionCode);
+    lastVersionNameByPackage.set(job.packageName, job.versionName);
     if (job.profile === "release" && job.certificateSha256) {
       signerByPackage.set(job.packageName, job.certificateSha256);
     }
@@ -407,6 +468,7 @@ async function buildJob(job) {
     for (const [packageName, versionCode] of lastVersionByPackage) {
       versionState[packageName] = {
         versionCode,
+        ...(lastVersionNameByPackage.has(packageName) ? { versionName: lastVersionNameByPackage.get(packageName) } : {}),
         ...(signerByPackage.has(packageName) ? { certificateSha256: signerByPackage.get(packageName) } : {})
       };
     }
@@ -417,6 +479,8 @@ async function buildJob(job) {
     } catch (error) {
       if (previousVersion === undefined) lastVersionByPackage.delete(job.packageName);
       else lastVersionByPackage.set(job.packageName, previousVersion);
+      if (previousVersionName === undefined) lastVersionNameByPackage.delete(job.packageName);
+      else lastVersionNameByPackage.set(job.packageName, previousVersionName);
       if (previousSigner === undefined) signerByPackage.delete(job.packageName);
       else signerByPackage.set(job.packageName, previousSigner);
       throw error;
@@ -438,6 +502,8 @@ async function buildJob(job) {
   } finally {
     await fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
     await fsp.rm(job.uploadPath, { force: true }).catch(() => {});
+    if (job.launchAssetPath) await fsp.rm(job.launchAssetPath, { force: true }).catch(() => {});
+    if (job.iconPath) await fsp.rm(job.iconPath, { force: true }).catch(() => {});
     job.updatedAt = Date.now();
   }
 }
