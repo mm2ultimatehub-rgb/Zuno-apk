@@ -231,6 +231,12 @@ async function findProjectRoot(extracted) {
       await fsp.access(path.join(candidate, "index.html"));
       return candidate;
     } catch {}
+    for (const candidateName of ["dist", "build", "www"]) {
+      try {
+        await fsp.access(path.join(candidate, candidateName, "index.html"));
+        return path.join(candidate, candidateName);
+      } catch {}
+    }
   }
   const html = files.find(item => /\.html?$/i.test(item.name));
   if (html && !files.some(item => item.name.toLowerCase() === "index.html")) {
@@ -263,8 +269,7 @@ async function copyWebFiles(source, target) {
   if (copied === 0) throw new Error("ZIP içinde derlenebilir web dosyası bulunamadı.");
   try { await fsp.access(path.join(target, "index.html")); }
   catch {
-    await fsp.writeFile(path.join(target, "index.html"),
-      "<!doctype html><html lang=\"tr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>ZUNO Project</title></head><body><main><h1>ZUNO Project</h1><p>index.html bulunamadı. Proje giriş ekranını index.html olarak ekle.</p></main></body></html>");
+    throw new Error("Kaynak dosyalarında index.html bulunamadı. Hazır web çıktısını veya index.html içeren proje klasörünü yükle.");
   }
   return copied;
 }
