@@ -109,9 +109,12 @@ function stopProgressHeartbeat() {
 
 function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {
+    const childEnv = { ...process.env, CI: "1", ...(options.env || {}) };
+    delete childEnv.ACTIONS_ID_TOKEN_REQUEST_URL;
+    delete childEnv.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
     const child = spawn(command, args, {
       cwd: options.cwd || process.cwd(),
-      env: { ...process.env, CI: "1", ...(options.env || {}) },
+      env: childEnv,
       stdio: ["ignore", "pipe", "pipe"]
     });
     let output = "";
