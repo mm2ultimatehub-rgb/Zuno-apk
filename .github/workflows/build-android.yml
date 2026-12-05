@@ -63,6 +63,10 @@ jobs:
         run: npx cap add android
       - name: Sync native project
         run: npx cap sync android
+      - name: Configure and verify native APK updater
+        run: |
+          node scripts/configure-android.mjs
+          node scripts/verify-android-update.mjs
       - name: Configure release signing
         env:
           ZUNO_KEYSTORE_BASE64: ${{ secrets.ZUNO_KEYSTORE_BASE64 }}
