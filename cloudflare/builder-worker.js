@@ -2,7 +2,8 @@ const GITHUB_OWNER = "mm2ultimatehub-rgb";
 const GITHUB_REPO = "Zuno-apk";
 const GITHUB_WORKFLOW = "build-user-app.yml";
 const OIDC_AUDIENCE = "zuno-apk-builder";
-const MAX_SOURCE_BYTES = 40 * 1024 * 1024;
+const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
+const MAX_APK_BYTES = 24 * 1024 * 1024;
 const encoder = new TextEncoder();
 
 let jwksCache = null;
@@ -120,14 +121,12 @@ async function verifyGitHubActions(request) {
 
 async function readJob(env, id) {
   const object = await env.BUILDS.get("jobs/" + id + "/job.json");
-  return object ? object.json() : null;
+  return object ? JSON.parse(object) : null;
 }
 
 async function writeJob(env, job) {
   job.updatedAt = new Date().toISOString();
-  await env.BUILDS.put("jobs/" + job.id + "/job.json", JSON.stringify(job), {
-    httpMetadata: { contentType: "application/json" }
-  });
+  await env.BUILDS.put("jobs/" + job.id + "/job.json", JSON.stringify(job), { expirationTtl: 14 * 24 * 60 * 60 });
 }
 
 function validId(value) {
@@ -272,7 +271,7 @@ async function createBuild(request, env) {
   };
   await env.BUILDS.put("jobs/" + id + "/spec.json", JSON.stringify({
     appName, packageName, packageHash, buildConfig
-  }), { httpMetadata: { contentType: "application/json" } });
+  }), { expirationTtl: 14 * 24 * 60 * 60 });
   await writeJob(env, job);
   return json({ id, status: "uploading", statusUrl: "/api/builds/" + id, appName, packageName }, 201);
 }
@@ -311,10 +310,11 @@ async function uploadBuildFile(request, env, id, kind) {
     job.appIconUploaded = true;
   }
   if (!request.body) return json({ error: "Dosya içeriği boş." }, 400);
-  await env.BUILDS.put(key, request.body, { httpMetadata: { contentType } });
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength !== size) return json({ error: "Dosya boyutu bildirilen değerle eşleşmiyor." }, 400);
+  if (bytes.byteLength > 25 * 1024 * 1024) return json({ error: "Dosya Workers KV 25 MiB değer sınırını aşıyor." }, 413);
+  await env.BUILDS.put(key, bytes, { expirationTtl: 24 * 60 * 60 });
   if (kind === "source") {
-    const stored = await env.BUILDS.head(key);
-    if (!stored || stored.size !== size) return json({ error: "Kaynak dosya aktarımı tamamlanamadı." }, 400);
     job.sourceBytes = size;
     job.sourceUploaded = true;
   }
@@ -364,32 +364,34 @@ async function internalJob(request, env, id, suffix) {
       appName: job.appName,
       packageName: job.packageName,
       packageHash: job.packageHash,
-      buildConfig: spec ? await spec.json().then(value => value.buildConfig) : null,
+      buildConfig: spec ? JSON.parse(spec).buildConfig : null,
       sourceBytes: job.sourceBytes,
       hasAppIcon: Boolean(job.appIconKey)
     });
   }
 
   if (request.method === "GET" && suffix === "/source") {
-    const file = await env.BUILDS.get("jobs/" + id + "/source.zip");
+    const file = await env.BUILDS.get("jobs/" + id + "/source.zip", "arrayBuffer");
     if (!file) return json({ error: "Source archive not found." }, 404);
-    return new Response(file.body, {
+    return new Response(file, {
       headers: { "content-type": "application/zip", "cache-control": "no-store" }
     });
   }
 
   if (request.method === "GET" && suffix === "/launch-asset") {
     if (!job.launchAssetKey) return json({ error: "No launch asset." }, 404);
-    const file = await env.BUILDS.get(job.launchAssetKey);
+    const file = await env.BUILDS.get(job.launchAssetKey, "arrayBuffer");
     if (!file) return json({ error: "Launch asset not found." }, 404);
-    return new Response(file.body, { headers: { "content-type": file.httpMetadata?.contentType || "application/octet-stream" } });
+    const type = job.launchExtension === "mp4" ? "video/mp4" : job.launchExtension === "webm" ? "video/webm"
+      : job.launchExtension === "png" ? "image/png" : job.launchExtension === "webp" ? "image/webp" : "image/jpeg";
+    return new Response(file, { headers: { "content-type": type, "cache-control": "no-store" } });
   }
 
   if (request.method === "GET" && suffix === "/app-icon") {
     if (!job.appIconKey) return json({ error: "No app icon." }, 404);
-    const file = await env.BUILDS.get(job.appIconKey);
+    const file = await env.BUILDS.get(job.appIconKey, "arrayBuffer");
     if (!file) return json({ error: "App icon not found." }, 404);
-    return new Response(file.body, { headers: { "content-type": file.httpMetadata?.contentType || "application/octet-stream" } });
+    return new Response(file, { headers: { "content-type": job.appIconExtension === "png" ? "image/png" : "image/jpeg", "cache-control": "no-store" } });
   }
 
   if (request.method === "PATCH" && suffix === "/status") {
@@ -414,23 +416,20 @@ async function internalJob(request, env, id, suffix) {
   }
 
   if (request.method === "PUT" && suffix === "/result") {
-    const form = await request.formData();
-    const apk = form.get("apk");
-    if (!apk || typeof apk.stream !== "function" || apk.size < 1024) return json({ error: "APK result missing or invalid." }, 400);
-    const metadataText = String(form.get("metadata") || "{}");
+    const metadataHeader = request.headers.get("X-APK-Metadata") || "";
     let metadata;
-    try { metadata = JSON.parse(metadataText); } catch { return json({ error: "APK metadata invalid." }, 400); }
+    try { metadata = JSON.parse(new TextDecoder().decode(base64UrlToBytes(metadataHeader))); }
+    catch { return json({ error: "APK metadata invalid." }, 400); }
+    const apk = await request.arrayBuffer();
+    if (apk.byteLength < 1024 || apk.byteLength > MAX_APK_BYTES) {
+      return json({ error: "APK 1 KiB–24 MiB arasında olmalı (Workers KV sınırı)." }, 413);
+    }
     if (!/^[a-f0-9]{64}$/i.test(metadata.sha256 || "")) return json({ error: "APK checksum missing." }, 400);
     if (metadata.packageName !== job.packageName || !Number.isSafeInteger(metadata.versionCode) || !metadata.versionName) {
       return json({ error: "APK package/version metadata does not match the build job." }, 400);
     }
 
-    await env.BUILDS.put("jobs/" + id + "/app-release.apk", apk.stream(), {
-      httpMetadata: {
-        contentType: "application/vnd.android.package-archive",
-        contentDisposition: 'attachment; filename="' + String(metadata.fileName || "app-release.apk").replace(/[^a-zA-Z0-9._-]/g, "-") + '"'
-      }
-    });
+    await env.BUILDS.put("jobs/" + id + "/app-release.apk", apk, { expirationTtl: 7 * 24 * 60 * 60 });
     job.status = "succeeded";
     job.versionName = metadata.versionName;
     job.versionCode = metadata.versionCode;
@@ -456,7 +455,7 @@ async function internalApp(request, env, packageHash, suffix) {
   if (request.method === "GET" && suffix === "/signing") {
     const object = await env.BUILDS.get("apps/" + packageHash + "/signing.json");
     if (!object) return json({ exists: false });
-    return json({ exists: true, signing: await object.json() });
+    return json({ exists: true, signing: JSON.parse(object) });
   }
 
   if (request.method === "PUT" && suffix === "/signing") {
@@ -472,13 +471,13 @@ async function internalApp(request, env, packageHash, suffix) {
       password: body.password,
       alias: "zuno",
       packageName: String(body.packageName || "")
-    }), { httpMetadata: { contentType: "application/json" } });
+    }));
     return json({ ok: true });
   }
 
   if (request.method === "GET" && suffix === "/version") {
     const object = await env.BUILDS.get("apps/" + packageHash + "/version.json");
-    return object ? new Response(object.body, { headers: { "content-type": "application/json" } })
+    return object ? json(JSON.parse(object))
       : json({ versionCode: 0, versionName: "0.0.0", certificateSha256: null });
   }
 
@@ -497,9 +496,7 @@ async function internalApp(request, env, packageHash, suffix) {
         return json({ error: "Signing certificate changed for this package." }, 409);
       }
     }
-    await env.BUILDS.put("apps/" + packageHash + "/version.json", JSON.stringify(body), {
-      httpMetadata: { contentType: "application/json" }
-    });
+    await env.BUILDS.put("apps/" + packageHash + "/version.json", JSON.stringify(body));
     return json({ ok: true });
   }
 
@@ -539,9 +536,9 @@ export default {
         if (!job) return withCors(json({ error: "Build kaydı bulunamadı." }, 404), cors);
         if (downloadMatch[2]) {
           if (job.status !== "succeeded") return withCors(json({ error: "APK henüz hazır değil." }, 409), cors);
-          const apk = await env.BUILDS.get("jobs/" + job.id + "/app-release.apk");
-          if (!apk) return withCors(json({ error: "APK dosyası bulunamadı." }, 410), cors);
-          return withCors(new Response(apk.body, {
+          const apk = await env.BUILDS.get("jobs/" + job.id + "/app-release.apk", "arrayBuffer");
+          if (!apk) return withCors(json({ error: "APK dosyası bulunamadı veya saklama süresi doldu." }, 410), cors);
+          return withCors(new Response(apk, {
             headers: {
               "content-type": "application/vnd.android.package-archive",
               "content-disposition": 'attachment; filename="' + (job.fileName || "app-release.apk") + '"',
