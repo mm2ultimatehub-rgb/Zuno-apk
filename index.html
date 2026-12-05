@@ -281,7 +281,7 @@ html[data-glass="1"] .ind{background:linear-gradient(165deg,rgba(var(--accent-rg
   <label>Uygulama adı<input class="field" id="buildAppName" maxlength="70" placeholder="Örn. Gün Batımı"></label>
   <button class="build-upload" style="margin-top:12px" type="button" onclick="document.getElementById('appIconFile').click()"><span class="build-upload-icon">◈</span><span><b>Uygulama simgesi ekle (isteğe bağlı)</b><small>Şeffaf PNG veya JPG · Kare görsel önerilir</small></span></button>
   <input id="appIconFile" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden>
-  <small class="build-file-name" id="appIconName">Özel simge seçilmedi · ZUNO varsayılanı kullanılacak.</small>
+  <small class="build-file-name" id="appIconName">Özel simge seçilmedi · Android şablon simgesi kullanılacak.</small>
   <div class="build-version-note" style="margin-top:14px"><div><b>Sürüm otomatik yönetilir</b><small style="display:block">İlk build 1.0.0 · Sonraki buildlerde otomatik artar</small></div><span class="build-status-pill">Otomatik</span></div>
  </div>
 
@@ -467,7 +467,7 @@ function setupBuild() {
   buildFiles.onchange = updateFilesLabel;
   buildFolderInput.onchange = updateFilesLabel;
   appIconFile.onchange = () => {
-    appIconName.textContent = appIconFile.files?.[0]?.name || "Özel simge seçilmedi · ZUNO varsayılanı kullanılacak.";
+    appIconName.textContent = appIconFile.files?.[0]?.name || "Özel simge seçilmedi · Android şablon simgesi kullanılacak.";
   };
   launchAssetFile.onchange = () => {
     launchAssetName.textContent = launchAssetFile.files?.[0]?.name || "Dosya seçilmedi.";
@@ -567,7 +567,7 @@ async function startProjectBuild() {
     buildLog.textContent = "Geçerli bir Vimeo bağlantısı gir.";
     return;
   }
-  if (!window.JSZip && (!sourceZip || selectedFiles.length)) {
+  if (!window.JSZip && !sourceZip) {
     buildLog.textContent = "ZIP kütüphanesi yüklenemedi. Sayfayı yenileyip tekrar dene.";
     return;
   }
