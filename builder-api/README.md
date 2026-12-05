@@ -1,90 +1,47 @@
-# ZUNO APK Builder API
+# ZUNO User APK Builder — GitHub Actions edition
 
-This service converts a ZIP containing a ready-to-serve web app into an Android Release APK. It supports static HTML/CSS/JavaScript and prebuilt framework output (for example, a Vite `dist/` directory). It does not run arbitrary npm scripts or install dependencies from user projects.
+The public web UI does not run Gradle in the browser and does not embed a GitHub token. A small Cloudflare Worker authenticates the owner, streams project files into a private R2 bucket and dispatches the repository workflow. GitHub Actions creates the Android Release APK on an ephemeral runner.
 
-## Runtime and deployment
+## Components
 
-- Node.js 22, Java 17, Android SDK platform 35 / build-tools 35.0.0.
-- Dockerfile: `builder-api/Dockerfile`.
-- Set `BUILD_API_KEY` to a long random bearer token.
-- By default, CORS allows `https://mm2ultimatehub-rgb.github.io`. Add `https://localhost` to `ALLOWED_ORIGINS` for the Capacitor app. Use an exact origin allowlist; never use `*` in production.
-- Mount a persistent disk at `BUILD_DATA_DIR`. It stores queued build outputs, version counters, and per-application signing keys.
+- `cloudflare/builder-worker.js`: authenticated upload/status/download API and GitHub Actions dispatcher.
+- `.github/workflows/build-user-app.yml`: isolated Android SDK / Gradle build runner.
+- `scripts/build-user-app.mjs`: secure ZIP extraction, Capacitor project generation, per-app signing, APK validation and result upload.
+- `builder-api/build-config.mjs`: permission, launch-screen and automatic version configuration helpers.
 
-The Builder API is a separate service from GitHub Pages. Deploy the Dockerfile as a Render web service with enough memory for Gradle (4 GB or more recommended) and a persistent disk. The service is not usable from the web interface until the administrator has configured its URL and API key.
+## One-time setup
 
-## Per-app Release signing
+1. Enable R2 in the Cloudflare Dashboard and create a private bucket named `zuno-apk-builds`.
+2. Deploy `cloudflare/builder-worker.js` as `zuno-apk-builder` and bind the bucket as R2 binding `BUILDS`.
+3. Add Worker secrets:
+   - `GITHUB_TOKEN`: fine-grained GitHub token scoped only to `mm2ultimatehub-rgb/Zuno-apk`, with Actions read/write.
+   - `BUILDER_ACCESS_KEY`: a long random access key used by the private build UI.
+4. Enable the Worker's `workers.dev` subdomain.
+5. The build UI uses `https://zuno-apk-builder.mm2ultimatehub.workers.dev`; enter the Builder access key once in the advanced build settings.
 
-The service creates a dedicated random Android Release keystore for each package ID at its first build, then reuses that same key for later builds of the same package ID. Keystore files are stored under `BUILD_DATA_DIR/signing-keys/`; their private passwords are kept in `signing-keys.json` with restrictive file permissions. They are never sent to the browser or included in the APK.
+The GitHub token is kept in the Worker and never sent to the browser. The Worker validates GitHub Actions OIDC tokens for the exact repository, main branch and `build-user-app.yml` workflow before allowing the runner to access uploaded files or signing keys.
 
-**Keep the persistent disk and back it up securely.** Losing an app's keystore means the service cannot sign a compatible update for the already-installed app. A replacement key produces an Android signature mismatch. The builder uses a different key for each package, so separate apps do not share one signing certificate.
+## Upload and storage
 
-## Source ZIP requirements
+Project ZIPs are streamed to R2 through separate requests rather than embedded as base64 or placed in a public GitHub Release. The source archive must be at most 40 MB; extracted content is capped at 160 MB and 2,000 files. ZIP traversal paths and symlinks are rejected. Source ZIP and optional launch assets are removed from R2 after a successful or failed build. APK results are private and require the Builder access key to download.
 
-Send a ZIP with an `index.html` at its root, or inside a top-level `dist/`, `build/`, or `www/` directory. The same static output may be placed inside one enclosing folder. React/Vite source files such as `src/` and `package.json` are not compiled by this first version; build the project first and ZIP its production `dist/` output.
+The bucket also holds version counters and app-specific PKCS#12 keystores. Each Android package ID gets a different signing key; the key is reused for every later build with that package ID. Preserve this bucket and keep an independent secure backup of the signing objects. Deleting it can make installed apps impossible to update with a compatible signature.
 
-ZIP extraction rejects absolute paths, parent traversal, symlinks, oversized archives and excessive file counts. Uploaded projects are treated as untrusted web content and run inside Android WebView.
+## GitHub Actions
 
-## API
+The `Build user Android APK` workflow is started with `workflow_dispatch`. It requests a GitHub-issued OIDC token at runtime and uses it only to call the Worker. The workflow requires `id-token: write`; no GitHub PAT or private signing key is stored in the workflow file or exposed to the browser.
 
-All endpoints except `GET /health` require `Authorization: Bearer <BUILD_API_KEY>`.
+Per-package concurrency serializes builds so versionCode allocation and signing-key creation cannot race. Version code starts at 1 and increments only after a successful APK verification. Version name starts at `1.0.0` and increments its patch number.
 
-### Submit
+## Supported source projects
 
-Send multipart form data to `POST /api/builds`:
+A ZIP must contain a ready-to-serve `index.html` at its root or in a top-level `dist/`, `build/` or `www/` folder. For React/Vite projects, upload the production `dist/` output. This first Actions builder does not execute arbitrary user `npm install` scripts or compile raw framework source code.
 
-- `projectZip`: required source ZIP.
-- `appName`: required app display name.
-- `packageName`: required Android package ID such as `com.example.myapp`.
-- `buildConfig`: JSON configuration described below.
-- `launchAsset`: optional image/video file for the app's opening experience.
-- `appIcon`: optional PNG/JPG launcher icon.
-- Build profile is Release; version name and version code are assigned automatically.
+The builder supports optional PNG/JPG launcher icons, selected Android manifest permissions, and the in-app opening experience (brand animation, local image/video, YouTube, Vimeo or direct launch). Declaring a permission does not implement the feature or request its runtime permission; app code must do that. YouTube/Vimeo require internet access and embed permission from the video owner.
 
-A successful request returns HTTP 202 with a build ID plus the automatic `versionName` and `versionCode`. Poll `GET /api/builds/:id` until status is `succeeded` or `failed`. Download a successful APK from `GET /api/builds/:id/apk`.
+## Troubleshooting
 
-### Build configuration
-
-Example with camera, microphone, precise location and a bundled startup video:
-
-```json
-{
-  "permissions": ["CAMERA", "MICROPHONE", "LOCATION_PRECISE", "NOTIFICATIONS"],
-  "launch": {
-    "mode": "video",
-    "asset": "zuno-launch-asset.mp4"
-  }
-}
-```
-
-Supported permissions:
-
-- `CAMERA`
-- `MICROPHONE`
-- `LOCATION_APPROXIMATE`
-- `LOCATION_PRECISE` (also adds approximate location)
-- `NOTIFICATIONS`
-- `PHOTOS`
-- `VIDEOS`
-- `AUDIO_FILES`
-- `VIBRATE`
-
-Internet and network-state permissions are added automatically. Manifest declarations do not implement a feature by themselves: the app's own code must use the relevant Android/WebView API and request runtime permission when Android requires it.
-
-Supported opening experiences:
-
-- `brand`: ZUNO-generated animated welcome screen using the app name.
-- `image`: bundled PNG/JPG/WebP.
-- `video`: bundled MP4/WebM, muted autoplay with an “Atla” button.
-- `youtube`: embedded YouTube video URL.
-- `vimeo`: embedded Vimeo video URL.
-- `none`: open the app directly without an in-app welcome screen.
-
-YouTube and Vimeo require an internet connection and the video owner's embed settings must allow playback. Providers may block autoplay or embedding. Users must have the rights to use uploaded and embedded media. The opening experience runs inside the app after the Android system launch screen; it does not replace the OS-controlled splash screen.
-
-### Automatic versions
-
-Version code starts at 1 for each package ID and increments after each successful build. Version name starts at `1.0.0` and increments its patch number on later successful builds. The state is persisted under `BUILD_DATA_DIR/versions.json`.
-
-## Operational limits
-
-The service runs one Gradle build at a time. Active job state is held in process memory; a process restart can make queued or completed temporary build downloads unavailable. The persistent disk must not be deleted or recreated because it holds app signing keys. Keep CORS restricted to the exact app origin. Render's free instance is not suitable for Android Gradle builds.
+- `R2 storage is not enabled`: enable R2 in the Cloudflare Dashboard and bind the bucket as `BUILDS`.
+- `GITHUB_TOKEN is not configured`: add a repository-scoped fine-grained token as a Worker secret.
+- `Builder access key`: this key belongs in the app's advanced build settings only; never add it to committed HTML.
+- Build status and logs are stored in the private R2 job metadata; the APK download endpoint checks the same Builder key.
