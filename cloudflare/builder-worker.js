@@ -428,6 +428,11 @@ async function internalJob(request, env, id, suffix) {
     if (metadata.packageName !== job.packageName || !Number.isSafeInteger(metadata.versionCode) || !metadata.versionName) {
       return json({ error: "APK package/version metadata does not match the build job." }, 400);
     }
+    const actualDigest = await crypto.subtle.digest("SHA-256", apk);
+    const actualSha256 = Array.from(new Uint8Array(actualDigest)).map(value => value.toString(16).padStart(2, "0")).join("");
+    if (actualSha256 !== metadata.sha256.toLowerCase()) {
+      return json({ error: "APK SHA-256 özeti eşleşmiyor. Dosya saklanmadı." }, 400);
+    }
 
     await env.BUILDS.put("jobs/" + id + "/app-release.apk", apk, { expirationTtl: 7 * 24 * 60 * 60 });
     job.status = "succeeded";
