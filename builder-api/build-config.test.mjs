@@ -14,6 +14,7 @@ test("validates the standard branded launch and selected permissions", () => {
   });
   assert.deepEqual(config.permissions, ["CAMERA", "MICROPHONE", "LOCATION_PRECISE"]);
   assert.equal(config.launch.mode, "brand");
+  assert.equal(config.launch.durationSeconds, 4);
   const manifest = permissionManifestLines(config.permissions).join("\n");
   assert.match(manifest, /android.permission.CAMERA/);
   assert.match(manifest, /android.permission.RECORD_AUDIO/);
@@ -31,7 +32,7 @@ test("rejects permissions outside the allowlist", () => {
 test("validates local image and video launch assets", () => {
   assert.deepEqual(
     validateBuildConfig({ launch: { mode: "video", asset: "zuno-launch-asset.mp4" } }).launch,
-    { mode: "video", asset: "zuno-launch-asset.mp4" }
+    { mode: "video", durationSeconds: 4, asset: "zuno-launch-asset.mp4" }
   );
   assert.throws(
     () => validateBuildConfig({ launch: { mode: "video", asset: "../evil.mp4" } }),
