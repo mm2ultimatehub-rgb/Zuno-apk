@@ -25,7 +25,7 @@ function corsHeaders(request) {
   ]);
   const headers = {
     "access-control-allow-methods": "GET,POST,PUT,PATCH,OPTIONS",
-    "access-control-allow-headers": "Authorization,Content-Type",
+    "access-control-allow-headers": "Authorization,Content-Type,X-Upload-Size,X-Upload-Name",
     "access-control-max-age": "600",
     "vary": "Origin",
     "x-content-type-options": "nosniff"
@@ -206,27 +206,13 @@ async function handleHealth(env) {
 async function createBuild(request, env) {
   await requirePublicKey(request, env);
   if (!env.BUILDS) return json({ error: "R2 storage is not enabled or bound to this Worker yet." }, 503);
-
-  const form = await request.formData();
-  const source = form.get("projectZip");
-  const appIcon = form.get("appIcon");
-  const launchAsset = form.get("launchAsset");
-  if (!source || typeof source.stream !== "function") {
-    return json({ error: "Proje ZIP dosyası seçilmedi." }, 400);
-  }
-  if (source.size < 1 || source.size > MAX_SOURCE_BYTES) {
-    return json({ error: "Proje ZIP dosyası 1 byte–40 MB arasında olmalı." }, 413);
-  }
-
-  const appName = String(form.get("appName") || "").trim().slice(0, 70);
-  const packageName = String(form.get("packageName") || "");
+  const body = await request.json();
+  const appName = String(body.appName || "").trim().slice(0, 70);
+  const packageName = String(body.packageName || "");
   if (!appName) return json({ error: "Uygulama adı boş olamaz." }, 400);
   if (!validPackageName(packageName)) return json({ error: "Android paket kimliği geçersiz." }, 400);
 
-  let buildConfig;
-  try { buildConfig = JSON.parse(String(form.get("buildConfig") || "{}")); }
-  catch { return json({ error: "Build ayarları JSON olarak okunamadı." }, 400); }
-
+  const buildConfig = body.buildConfig && typeof body.buildConfig === "object" ? body.buildConfig : {};
   const permissions = Array.isArray(buildConfig.permissions) ? [...new Set(buildConfig.permissions.map(String))] : [];
   const allowedPermissions = new Set([
     "CAMERA", "MICROPHONE", "LOCATION_APPROXIMATE", "LOCATION_PRECISE",
@@ -241,25 +227,25 @@ async function createBuild(request, env) {
   }
   const duration = Number(launch.durationSeconds ?? 4);
   if (!Number.isInteger(duration) || duration < 2 || duration > 15) return json({ error: "Açılış süresi 2–15 saniye arasında olmalı." }, 400);
-  if ((mode === "image" || mode === "video") && !launchAsset) return json({ error: "Açılış dosyası seçilmedi." }, 400);
-  if (launchAsset && !["image", "video"].includes(mode)) return json({ error: "Seçilen açılış türü dosya kabul etmiyor." }, 400);
-  if (appIcon && typeof appIcon.stream !== "function") return json({ error: "Uygulama simgesi dosyası okunamadı." }, 400);
+
+  const launchExtension = String(body.launchExtension || "").toLowerCase().replace(/^\./, "");
+  const appIconExtension = String(body.appIconExtension || "").toLowerCase().replace(/^\./, "");
+  const hasLaunchAsset = body.hasLaunchAsset === true;
+  const hasAppIcon = body.hasAppIcon === true;
+  if (["image", "video"].includes(mode) && !hasLaunchAsset) return json({ error: "Açılış dosyası seçilmedi." }, 400);
+  if (hasLaunchAsset && !["image", "video"].includes(mode)) return json({ error: "Seçilen açılış türü dosya kabul etmiyor." }, 400);
+  if (hasLaunchAsset) {
+    const allowed = mode === "video" ? ["mp4", "webm"] : ["png", "jpg", "jpeg", "webp"];
+    if (!allowed.includes(launchExtension)) return json({ error: "Açılış dosyasının uzantısı seçilen türle uyuşmuyor." }, 400);
+  }
+  if (hasAppIcon && !["png", "jpg", "jpeg"].includes(appIconExtension)) return json({ error: "Uygulama simgesi PNG veya JPG olmalı." }, 400);
 
   const id = crypto.randomUUID();
   const digest = await crypto.subtle.digest("SHA-256", encoder.encode(packageName.toLowerCase()));
   const packageHash = Array.from(new Uint8Array(digest)).map(value => value.toString(16).padStart(2, "0")).join("");
-  const launchExtension = launchAsset ? String(launchAsset.name).split(".").pop().toLowerCase() : "";
-  const iconExtension = appIcon ? String(appIcon.name).split(".").pop().toLowerCase() : "";
-  if (launchAsset && !["png", "jpg", "jpeg", "webp", "mp4", "webm"].includes(launchExtension)) {
-    return json({ error: "Açılış dosyası uzantısı geçersiz." }, 400);
-  }
-  if (appIcon && !["png", "jpg", "jpeg"].includes(iconExtension)) return json({ error: "Uygulama simgesi PNG veya JPG olmalı." }, 400);
-  if (launchAsset && launchAsset.size > 24 * 1024 * 1024) return json({ error: "Açılış dosyası 24 MB sınırını aşıyor." }, 413);
-  if (appIcon && appIcon.size > 8 * 1024 * 1024) return json({ error: "Uygulama simgesi 8 MB sınırını aşıyor." }, 413);
-
   buildConfig.permissions = permissions;
   buildConfig.launch = { ...launch, mode, durationSeconds: duration };
-  if (launchAsset) buildConfig.launch.asset = "zuno-launch-asset." + launchExtension;
+  if (hasLaunchAsset) buildConfig.launch.asset = "zuno-launch-asset." + launchExtension;
 
   const job = {
     id,
@@ -267,9 +253,16 @@ async function createBuild(request, env) {
     appName,
     packageName,
     buildConfig,
-    status: "queued",
-    logs: "Dosyalar güvenli depoya yüklendi. GitHub Actions kuyruğu bekleniyor.",
-    sourceBytes: source.size,
+    status: "uploading",
+    logs: "Build isteği alındı. Kaynak dosyalar aktarılıyor.",
+    sourceBytes: 0,
+    hasLaunchAsset,
+    hasAppIcon,
+    launchExtension,
+    appIconExtension,
+    sourceUploaded: false,
+    launchAssetUploaded: false,
+    appIconUploaded: false,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     versionName: null,
@@ -277,28 +270,71 @@ async function createBuild(request, env) {
     sha256: null,
     fileName: null
   };
-
-  await env.BUILDS.put("jobs/" + id + "/source.zip", source.stream(), {
-    httpMetadata: { contentType: "application/zip" }
-  });
-  if (launchAsset) {
-    await env.BUILDS.put("jobs/" + id + "/launch-asset." + launchExtension, launchAsset.stream(), {
-      httpMetadata: { contentType: launchAsset.type || "application/octet-stream" }
-    });
-    job.launchAssetKey = "jobs/" + id + "/launch-asset." + launchExtension;
-  }
-  if (appIcon) {
-    await env.BUILDS.put("jobs/" + id + "/app-icon." + iconExtension, appIcon.stream(), {
-      httpMetadata: { contentType: appIcon.type || "application/octet-stream" }
-    });
-    job.appIconKey = "jobs/" + id + "/app-icon." + iconExtension;
-  }
-
   await env.BUILDS.put("jobs/" + id + "/spec.json", JSON.stringify({
     appName, packageName, packageHash, buildConfig
   }), { httpMetadata: { contentType: "application/json" } });
   await writeJob(env, job);
+  return json({ id, status: "uploading", statusUrl: "/api/builds/" + id, appName, packageName }, 201);
+}
 
+async function uploadBuildFile(request, env, id, kind) {
+  await requirePublicKey(request, env);
+  if (!validId(id)) return json({ error: "Geçersiz build kimliği." }, 400);
+  const job = await readJob(env, id);
+  if (!job) return json({ error: "Build kaydı bulunamadı." }, 404);
+  if (job.status !== "uploading") return json({ error: "Build dosya yükleme aşamasında değil." }, 409);
+
+  const size = Number(request.headers.get("X-Upload-Size") || request.headers.get("Content-Length") || 0);
+  if (!Number.isSafeInteger(size) || size < 1) return json({ error: "Dosya boyutu başlığında hata var." }, 400);
+  if (kind === "source" && size > MAX_SOURCE_BYTES) return json({ error: "Proje ZIP dosyası 40 MB sınırını aşıyor." }, 413);
+  if (kind === "launch-asset" && (!job.hasLaunchAsset || size > 24 * 1024 * 1024)) return json({ error: "Açılış dosyası geçersiz veya 24 MB sınırını aşıyor." }, 413);
+  if (kind === "app-icon" && (!job.hasAppIcon || size > 8 * 1024 * 1024)) return json({ error: "Uygulama simgesi geçersiz veya 8 MB sınırını aşıyor." }, 413);
+
+  let key = "";
+  let contentType = "application/octet-stream";
+  if (kind === "source") {
+    key = "jobs/" + id + "/source.zip";
+    contentType = "application/zip";
+  } else if (kind === "launch-asset") {
+    key = "jobs/" + id + "/launch-asset." + job.launchExtension;
+    contentType = job.launchExtension === "mp4" ? "video/mp4"
+      : job.launchExtension === "webm" ? "video/webm"
+      : job.launchExtension === "png" ? "image/png"
+      : job.launchExtension === "webp" ? "image/webp"
+      : "image/jpeg";
+    job.launchAssetKey = key;
+    job.launchAssetUploaded = true;
+  } else if (kind === "app-icon") {
+    key = "jobs/" + id + "/app-icon." + job.appIconExtension;
+    contentType = job.appIconExtension === "png" ? "image/png" : "image/jpeg";
+    job.appIconKey = key;
+    job.appIconUploaded = true;
+  }
+  if (!request.body) return json({ error: "Dosya içeriği boş." }, 400);
+  await env.BUILDS.put(key, request.body, { httpMetadata: { contentType } });
+  if (kind === "source") {
+    const stored = await env.BUILDS.head(key);
+    if (!stored || stored.size !== size) return json({ error: "Kaynak dosya aktarımı tamamlanamadı." }, 400);
+    job.sourceBytes = size;
+    job.sourceUploaded = true;
+  }
+  await writeJob(env, job);
+  return json({ ok: true, uploaded: kind, size });
+}
+
+async function startBuild(request, env, id) {
+  await requirePublicKey(request, env);
+  if (!validId(id)) return json({ error: "Geçersiz build kimliği." }, 400);
+  const job = await readJob(env, id);
+  if (!job) return json({ error: "Build kaydı bulunamadı." }, 404);
+  if (job.status !== "uploading") return json({ error: "Build zaten başlatılmış." }, 409);
+  if (!job.sourceUploaded) return json({ error: "Proje ZIP dosyası henüz yüklenmedi." }, 409);
+  if (job.hasLaunchAsset && !job.launchAssetUploaded) return json({ error: "Açılış dosyası henüz yüklenmedi." }, 409);
+  if (job.hasAppIcon && !job.appIconUploaded) return json({ error: "Uygulama simgesi henüz yüklenmedi." }, 409);
+
+  job.status = "queued";
+  job.logs = "Dosya aktarımı tamamlandı. GitHub Actions derleme kuyruğuna gönderiliyor.";
+  await writeJob(env, job);
   try {
     await dispatchWorkflow(env, job);
   } catch (error) {
@@ -313,14 +349,7 @@ async function createBuild(request, env) {
     ]);
     return json({ error: job.logs }, 502);
   }
-
-  return json({
-    id,
-    status: "queued",
-    statusUrl: "/api/builds/" + id,
-    appName,
-    packageName
-  }, 202);
+  return json({ id, status: "queued", appName: job.appName, packageName: job.packageName }, 202);
 }
 
 async function internalJob(request, env, id, suffix) {
@@ -491,6 +520,16 @@ export default {
 
       if (path === "/api/builds" && request.method === "POST") {
         return withCors(await createBuild(request, env), cors);
+      }
+
+      const uploadMatch = path.match(/^\/api\/builds\/([0-9a-f-]{36})\/(source|launch-asset|app-icon)$/i);
+      if (uploadMatch && request.method === "PUT") {
+        return withCors(await uploadBuildFile(request, env, uploadMatch[1], uploadMatch[2]), cors);
+      }
+
+      const startMatch = path.match(/^\/api\/builds\/([0-9a-f-]{36})\/start$/i);
+      if (startMatch && request.method === "POST") {
+        return withCors(await startBuild(request, env, startMatch[1]), cors);
       }
 
       const downloadMatch = path.match(/^\/api\/builds\/([0-9a-f-]{36})(\/apk)?$/i);
