@@ -531,41 +531,87 @@ app.get("/health", (_req, res) => {
   });
 });
 
-app.post("/api/builds", requireAuth, upload.single("projectZip"), async (req, res) => {
+app.post("/api/builds", requireAuth, upload.fields([
+  { name: "projectZip", maxCount: 1 },
+  { name: "launchAsset", maxCount: 1 },
+  { name: "appIcon", maxCount: 1 }
+]), async (req, res) => {
+  const uploaded = req.files || {};
+  const projectFile = uploaded.projectZip?.[0];
+  const launchFile = uploaded.launchAsset?.[0];
+  const iconFile = uploaded.appIcon?.[0];
   try {
-    if (!req.file) return res.status(400).json({ error: "projectZip alanında ZIP dosyası gönderilmeli." });
+    if (!projectFile) throw new Error("Proje ZIP dosyası seçilmedi.");
     const packageName = String(req.body.packageName || "");
-    const appName = String(req.body.appName || "ZUNO Project").trim().slice(0, 70);
-    const versionName = String(req.body.versionName || "");
-    const versionCode = Number(req.body.versionCode);
-    const profile = String(req.body.profile || "release");
-    if (!safeProjectId(packageName)) throw new Error("Geçersiz Android package ID.");
-    if (!safeVersionName(versionName)) throw new Error("Geçersiz versionName.");
-    if (!Number.isSafeInteger(versionCode) || versionCode < 1 || versionCode > 2100000000) throw new Error("versionCode 1–2100000000 arasında tam sayı olmalı.");
-    if (!["debug", "release"].includes(profile)) throw new Error("Build profile yalnızca debug veya release olabilir.");
+    const appName = String(req.body.appName || "Yeni Uygulama").trim().slice(0, 70);
+    const profile = "release";
+    if (!safeProjectId(packageName)) throw new Error("Paket kimliği com.ornek.uygulama biçiminde olmalı.");
     if (!appName) throw new Error("Uygulama adı boş olamaz.");
-    if (profile === "release" && !signingConfigured()) throw new Error("Release imzası sunucuda ayarlanmamış. Önce Render Environment secrets yapılandırılmalı.");
-    if (queue.length + (workerRunning ? 1 : 0) >= MAX_QUEUE) throw new Error("Build kuyruğu dolu. Birkaç dakika sonra tekrar dene.");
-    const previous = lastVersionByPackage.get(packageName) || 0;
-    if (versionCode <= previous) throw new Error("Bu package ID için versionCode artırılmalı. Son başarılı sürüm: " + previous);
+    const buildConfig = validateBuildConfig(req.body.buildConfig || {});
+    if (["image", "video"].includes(buildConfig.launch.mode) && !launchFile) {
+      throw new Error("Seçtiğin açılış türü için bir görsel veya video dosyası eklemelisin.");
+    }
+    if (buildConfig.launch.mode === "image" && launchFile && !/^image\/(png|jpeg|webp)$/i.test(launchFile.mimetype || "")) {
+      throw new Error("Açılış görseli PNG, JPG veya WebP olmalı.");
+    }
+    if (buildConfig.launch.mode === "video" && launchFile && !/^video\/(mp4|webm)$/i.test(launchFile.mimetype || "")) {
+      throw new Error("Açılış videosu MP4 veya WebM olmalı.");
+    }
+    if (launchFile && !["image", "video"].includes(buildConfig.launch.mode)) {
+      throw new Error("Bu açılış türü dosya yüklemesi kullanmıyor.");
+    }
+    if (iconFile && !/^image\/(png|jpeg)$/i.test(iconFile.mimetype || "")) {
+      throw new Error("Uygulama simgesi PNG veya JPG olmalı.");
+    }
+    if (profile === "release" && !signingConfigured()) {
+      throw new Error("Release imzası sunucuda ayarlanmamış. Sunucu yöneticisi aynı ZUNO release keystore secret değerlerini tanımlamalı.");
+    }
+    if (queue.length + (workerRunning ? 1 : 0) >= MAX_QUEUE) {
+      throw new Error("Build kuyruğu dolu. Birkaç dakika sonra tekrar dene.");
+    }
+
+    const previousState = {
+      versionCode: lastVersionByPackage.get(packageName) || 0,
+      versionName: lastVersionNameByPackage.get(packageName)
+    };
+    const next = nextBuildVersion(previousState);
+    const versionCode = req.body.versionCode ? Number(req.body.versionCode) : next.versionCode;
+    const versionName = req.body.versionName ? String(req.body.versionName).trim() : next.versionName;
+    if (!safeVersionName(versionName)) throw new Error("Sürüm adı geçersiz.");
+    if (!Number.isSafeInteger(versionCode) || versionCode < 1 || versionCode > 2100000000) {
+      throw new Error("Otomatik version code sınır dışında.");
+    }
+    if (versionCode <= previousState.versionCode) throw new Error("Sürüm kodu mevcut sürümden büyük olmalı.");
+
     const inFlight = [...jobs.values()].find(item =>
       item.packageName === packageName && (item.status === "queued" || item.status === "running")
     );
-    if (inFlight) throw new Error("Bu package ID için başka bir build zaten kuyrukta veya çalışıyor.");
+    if (inFlight) throw new Error("Bu uygulama için başka bir build zaten kuyrukta veya çalışıyor.");
 
+    if (launchFile) {
+      const extension = path.extname(launchFile.originalname).toLowerCase();
+      buildConfig.launch.asset = "zuno-launch-asset" + extension;
+    }
     const id = crypto.randomUUID();
-    const uploadPath = req.file.path;
     const job = {
-      id, packageName, appName, versionName, versionCode, profile,
-      uploadPath, status: "queued", logs: "Build işi kuyruğa alındı.\n",
+      id, packageName, appName, versionName, versionCode, profile, buildConfig,
+      uploadPath: projectFile.path,
+      launchAssetPath: launchFile?.path || null,
+      iconPath: iconFile?.path || null,
+      status: "queued", logs: "Build işi kuyruğa alındı.\n",
       createdAt: Date.now(), updatedAt: Date.now()
     };
     jobs.set(id, job);
     queue.push(job);
     void runQueue();
-    res.status(202).json({ id, status: job.status, statusUrl: "/api/builds/" + id });
+    res.status(202).json({
+      id, status: job.status, statusUrl: "/api/builds/" + id,
+      versionName, versionCode, appName, packageName
+    });
   } catch (error) {
-    if (req.file?.path) await fsp.rm(req.file.path, { force: true }).catch(() => {});
+    for (const file of [projectFile, launchFile, iconFile]) {
+      if (file?.path) await fsp.rm(file.path, { force: true }).catch(() => {});
+    }
     res.status(400).json({ error: error.message || "Build isteği kabul edilmedi." });
   }
 });
@@ -576,7 +622,8 @@ app.get("/api/builds/:id", requireAuth, (req, res) => {
   res.json({
     id: job.id, status: job.status, packageName: job.packageName,
     appName: job.appName, versionName: job.versionName, versionCode: job.versionCode,
-    profile: job.profile, logs: job.logs,
+    profile: job.profile, permissions: job.buildConfig?.permissions || [],
+    launch: job.buildConfig?.launch || { mode: "none" }, logs: job.logs,
     sha256: job.sha256 || null,
     downloadUrl: job.status === "succeeded" ? "/api/builds/" + job.id + "/apk" : null,
     createdAt: job.createdAt, startedAt: job.startedAt || null, completedAt: job.completedAt || null
