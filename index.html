@@ -320,6 +320,12 @@ html[data-glass="1"] .ind{background:linear-gradient(165deg,rgba(var(--accent-rg
   <div id="launchUrlWrap" class="hidden" style="margin-top:13px">
    <label>Video bağlantısı<input class="field" id="launchVideoUrl" type="url" placeholder="https://youtu.be/... veya https://vimeo.com/..."></label>
   </div>
+  <div id="launchDurationWrap" style="margin-top:13px">
+   <label>Açılış ekranı süresi<select class="field" id="launchDuration">
+    <option value="2">2 saniye</option><option value="3">3 saniye</option><option value="4" selected>4 saniye</option><option value="5">5 saniye</option><option value="7">7 saniye</option><option value="10">10 saniye</option><option value="15">15 saniye</option>
+   </select></label>
+   <small class="muted">Marka, görsel ve harici video ekranları seçilen sürede kapanır. Kendi videon bitince kapanır; her ekranda Atla düğmesi bulunur.</small>
+  </div>
   <div class="build-info" style="margin-top:12px">Açılış videosunda Atla düğmesi bulunur. YouTube/Vimeo için internet gerekir ve video sahibi gömmeye izin vermelidir. Yalnızca sahibi olduğun veya kullanma/gösterme hakkın bulunan video ve görselleri kullan.</div>
  </div>
 
@@ -451,6 +457,7 @@ function setupBuild() {
     input.onchange = updateLaunchFields;
   });
   launchVideoUrl.value = saved.launchUrl || "";
+  launchDuration.value = String(saved.launchDuration || 4);
   updateLaunchFields();
 
   buildZipFile.onchange = () => {
@@ -483,7 +490,8 @@ function saveBuildSettings() {
     project: buildProject.value,
     permissions: [...document.querySelectorAll("[data-build-permission]:checked")].map(input => input.value),
     launchMode: selectedLaunchMode(),
-    launchUrl: launchVideoUrl.value.trim()
+    launchUrl: launchVideoUrl.value.trim(),
+    launchDuration: launchDuration.value
   };
   localStorage.setItem("zunoBackendUrl", backendUrl.value.trim().replace(/\/$/, ""));
   sessionStorage.setItem("zunoBuildApiKey", buildApiKey.value.trim());
@@ -594,6 +602,7 @@ async function startProjectBuild() {
     permissions: settings.permissions,
     launch: {
       mode: launchMode,
+      durationSeconds: Number(launchDuration.value || 4),
       ...(launchAssetName ? { asset: launchAssetName } : {}),
       ...(launchMode === "youtube" || launchMode === "vimeo" ? { url: launchVideoUrl.value.trim() } : {})
     }
