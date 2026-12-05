@@ -299,6 +299,12 @@ async function ensureAppSigningKey(packageName) {
 
   const fileName = crypto.createHash("sha256").update(packageName).digest("hex") + ".p12";
   const keyPath = path.join(SIGNING_KEY_DIR, fileName);
+  try {
+    await fsp.access(keyPath);
+    throw new Error("Bu uygulamanın imza dosyası var ancak signing-keys.json kaydı eksik. Anahtarı otomatik değiştirmemek için build durduruldu; persistent disk yedeğini geri yükle.");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
   const password = crypto.randomBytes(32).toString("base64url");
   const alias = "zuno";
   await run("keytool", [
