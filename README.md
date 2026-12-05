@@ -13,7 +13,7 @@ Repository → Settings → Pages → Deploy from a branch → `main` / `/(root)
 - Taslakların cihaz tarayıcısında saklanması
 - PWA kabuğu ve temel çevrimdışı önbellek
 
-**Önemli:** GitHub Pages tarayıcı arayüzü Android SDK/Gradle çalıştırmaz. Bu nedenle ZUNO uygulamasının kendi APK'sı GitHub Actions ile; kullanıcının seçtiği çalışma projesinin APK'sı ise ayrı `builder-api` servisiyle derlenir. Özel APK Builder altyapısı GitHub Actions üzerinde çalışır. Küçük bir Cloudflare Worker istekleri doğrular, yüklenen proje dosyalarını özel R2 alanında tutar ve yalnızca yetkili derleme workflow'unu başlatır. Android SDK / Gradle derlemesi GitHub'ın geçici runner'ında yapılır; Render sunucusu kullanılmaz.
+**Önemli:** GitHub Pages tarayıcı arayüzü Android SDK/Gradle çalıştırmaz. Bu nedenle ZUNO uygulamasının kendi APK'sı GitHub Actions ile; kullanıcının seçtiği çalışma projesinin APK'sı ise ayrı `builder-api` servisiyle derlenir. Özel APK Builder altyapısı GitHub Actions üzerinde çalışır. Küçük bir Cloudflare Worker istekleri doğrular, yüklenen proje dosyalarını özel Workers KV alanında tutar ve yalnızca yetkili derleme workflow'unu başlatır. Android SDK / Gradle derlemesi GitHub'ın geçici runner'ında yapılır; Render sunucusu kullanılmaz.
 
 ## Gerçek, imzalı Android Release APK
 Workflow: [ZUNO Android Release APK](.github/workflows/build-android.yml)
@@ -45,10 +45,10 @@ Build ekranı bir sihirbaz olarak çalışır:
 
 Derleme akışı:
 - Tarayıcı, proje ZIP'ini ve isteğe bağlı görsel/video/simge dosyalarını Cloudflare Worker'a ayrı ayrı yükler.
-- Worker dosyaları herkese açık olmayan R2 bucket'ında saklar ve GitHub Actions `workflow_dispatch` olayını tetikler.
+- Worker dosyaları herkese açık olmayan Workers KV namespace'ında saklar ve GitHub Actions `workflow_dispatch` olayını tetikler.
 - GitHub Actions runner'ı ZIP'i güvenli şekilde açar, Capacitor Android kabuğunu üretir ve Release APK'yı derler.
-- Her Android paket kimliği için ayrı imza anahtarı bir kez oluşturulur. Keystore ve parolası özel R2 alanında tutulur; sonraki güncellemelerde aynı anahtar kullanılır.
-- APK imzası, paket kimliği, versionName/versionCode ve SHA-256 doğrulanır. APK özel R2 alanına aktarılır; yalnızca yetkili kullanıcı kendi build indirmesini alabilir.
+- Her Android paket kimliği için ayrı imza anahtarı bir kez oluşturulur. Keystore ve parolası özel Workers KV alanında tutulur; sonraki güncellemelerde aynı anahtar kullanılır.
+- APK imzası, paket kimliği, versionName/versionCode ve SHA-256 doğrulanır. APK özel Workers KV alanına aktarılır; yalnızca yetkili kullanıcı kendi build indirmesini alabilir.
 
 **Altyapı dosyaları**
 - [GitHub Actions build workflow](.github/workflows/build-user-app.yml)
@@ -56,9 +56,9 @@ Derleme akışı:
 - [Cloudflare Worker gateway](cloudflare/builder-worker.js)
 - [Builder yapılandırma ve testleri](builder-api/)
 
-**Bir defalık yönetici kurulumu:** Cloudflare hesabında R2'yi etkinleştirip `zuno-apk-builds` bucket'ını oluşturmak; Worker'a R2 binding `BUILDS`, `GITHUB_TOKEN` ve `BUILDER_ACCESS_KEY` secret'larını bağlamak gerekir. GitHub token yalnızca bu repoda Actions: read/write yetkisine sahip olmalı. Token tarayıcıya veya kaynak koda konmaz. Worker kurulumu yapılmadan build ekranı APK üretmez.
+**Bir defalık yönetici kurulumu:** Cloudflare hesabında Workers KV namespace `ZUNO APK Builder`'ı Worker'a bağlamak; Worker'a KV binding `BUILDS`, `GITHUB_TOKEN` ve `BUILDER_ACCESS_KEY` secret'larını bağlamak gerekir. GitHub token yalnızca bu repoda Actions: read/write yetkisine sahip olmalı. Token tarayıcıya veya kaynak koda konmaz. Worker kurulumu yapılmadan build ekranı APK üretmez.
 
 Kaynak ZIP'inde `index.html` bulunmalı; React/Vite projelerinde production `dist/` klasörünü ZIP'le. Bu sürüm ham React/Vite kaynak kodunu npm script'leri çalıştırarak derlemez. İzinleri manifest'e eklemek tek başına kamera/mikrofon/konum özelliği oluşturmaz; proje kodu da bu özellikleri uygulamalı ve gerektiğinde Android çalışma zamanı izni istemelidir. YouTube/Vimeo gömme izinleri ve medya kullanım hakları kullanıcıya aittir.
 
 ## Güvenlik
-GitHub fine-grained token, Builder erişim anahtarı ve her uygulamanın keystore parolası yalnızca Cloudflare Worker secrets / özel R2 alanında saklanır. Bunları HTML/JavaScript içine veya Git commit'lerine eklemeyin.
+GitHub fine-grained token, Builder erişim anahtarı ve her uygulamanın keystore parolası yalnızca Cloudflare Worker secrets / özel Workers KV alanında saklanır. Bunları HTML/JavaScript içine veya Git commit'lerine eklemeyin.
