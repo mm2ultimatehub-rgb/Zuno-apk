@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
 import {
   validateBuildConfig,
   nextBuildVersion,
@@ -28,7 +27,8 @@ const ANDROID_HOME = process.env.ANDROID_HOME || "/usr/local/lib/android/sdk";
 const MAX_EXPANDED_BYTES = 160 * 1024 * 1024;
 const MAX_FILES = 2000;
 const logs = [];
-let latestVersion = null;
+let progressHeartbeat = null;
+let progressHeartbeatRunning = false;
 
 if (!/^https:\/\//i.test(GATEWAY)) throw new Error("BUILD_GATEWAY_URL must be an HTTPS Worker URL.");
 if (!/^[0-9a-f-]{36}$/i.test(JOB_ID)) throw new Error("BUILD_JOB_ID is invalid.");
@@ -84,6 +84,27 @@ async function updateStatus(status, extra = {}) {
       ...extra
     })
   });
+}
+
+function startProgressHeartbeat() {
+  if (progressHeartbeat) return;
+  progressHeartbeat = setInterval(async () => {
+    if (progressHeartbeatRunning) return;
+    progressHeartbeatRunning = true;
+    try {
+      await updateStatus("running");
+    } catch (error) {
+      console.warn("Could not refresh build progress:", error.message || error);
+    } finally {
+      progressHeartbeatRunning = false;
+    }
+  }, 15000);
+  progressHeartbeat.unref?.();
+}
+
+function stopProgressHeartbeat() {
+  if (progressHeartbeat) clearInterval(progressHeartbeat);
+  progressHeartbeat = null;
 }
 
 function run(command, args, options = {}) {
@@ -318,7 +339,6 @@ async function main() {
   const extracted = path.join(temporary, "source");
   const workDir = path.join(temporary, "app");
   const webDir = path.join(workDir, "www");
-  let currentStage = "running";
 
   try {
     appendLog("Build isteği alındı. GitHub Actions derleme makinesi hazır.\n");
@@ -330,6 +350,7 @@ async function main() {
     const packageHash = job.packageHash;
 
     await updateStatus("running", { logs: logs.join("") });
+    startProgressHeartbeat();
     appendLog("Kaynak ZIP güvenli depodan indiriliyor...\n");
     const zipResponse = await gateway("/internal/jobs/" + JOB_ID + "/source");
     await fsp.writeFile(sourceZip, Buffer.from(await zipResponse.arrayBuffer()));
@@ -402,7 +423,6 @@ async function main() {
       await fsp.writeFile(manifestPath, manifest);
     }
 
-    currentStage = "signing";
     appendLog("Uygulamaya özel imza anahtarı denetleniyor...\n");
     const signingResponse = await gateway("/internal/apps/" + packageHash + "/signing");
     const signingData = await signingResponse.json();
@@ -521,8 +541,8 @@ async function main() {
       versionCode: nextVersion.versionCode,
       logs: logs.join("")
     });
-    currentStage = "succeeded";
   } catch (error) {
+    stopProgressHeartbeat();
     appendLog("\nBUILD FAILED: " + (error?.stack || error?.message || String(error)) + "\n");
     try {
       await updateStatus("failed", { logs: logs.join("") });
@@ -531,6 +551,7 @@ async function main() {
     }
     throw error;
   } finally {
+    stopProgressHeartbeat();
     await fsp.rm(temporary, { recursive: true, force: true }).catch(() => {});
   }
 }
