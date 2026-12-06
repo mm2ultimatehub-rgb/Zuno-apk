@@ -198,3 +198,26 @@ jobs:
           draft: false
           prerelease: false
           generate_release_notes: true
+
+      - name: Verify published Release asset is downloadable and intact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: zuno-apk-0.2.${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          EXPECTED_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
+          EXPECTED_SIZE="$(stat -c '%s' "$APK")"
+          RELEASE_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}")"
+          ASSET_JSON="$(printf '%s' "$RELEASE_JSON" | jq -c '.assets[] | select(.name == "app-release.apk" and .state == "uploaded")' | head -n 1)"
+          test -n "$ASSET_JSON" || { echo "::error::Published Release does not contain an uploaded app-release.apk"; exit 1; }
+          PUBLISHED_DIGEST="$(printf '%s' "$ASSET_JSON" | jq -r '.digest // empty' | sed 's/^sha256://')"
+          PUBLISHED_SIZE="$(printf '%s' "$ASSET_JSON" | jq -r '.size')"
+          PUBLISHED_URL="$(printf '%s' "$ASSET_JSON" | jq -r '.browser_download_url')"
+          test "$PUBLISHED_DIGEST" = "$EXPECTED_SHA256" || { echo "::error::Published APK digest differs from the verified build output"; exit 1; }
+          test "$PUBLISHED_SIZE" = "$EXPECTED_SIZE" || { echo "::error::Published APK size differs from the verified build output"; exit 1; }
+          curl --fail --location --silent --show-error "$PUBLISHED_URL" -o /tmp/zuno-published.apk
+          DOWNLOADED_SHA256="$(sha256sum /tmp/zuno-published.apk | awk '{print $1}')"
+          test "$DOWNLOADED_SHA256" = "$EXPECTED_SHA256" || { echo "::error::Downloaded Release APK failed SHA-256 verification"; exit 1; }
+          echo "Published Release APK verified: $RELEASE_TAG · $EXPECTED_SIZE bytes · SHA-256 $EXPECTED_SHA256"
