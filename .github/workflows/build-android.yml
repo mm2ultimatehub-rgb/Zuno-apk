@@ -143,25 +143,38 @@ jobs:
           # Also pin continuity to the last published APK. Comparing the APK
           # only with the keystore used in this same run is not sufficient:
           # a replaced keystore would otherwise pass both sides of that check.
-          PREVIOUS_APK_URL="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.assets[] | select(.name == "app-release.apk") | .browser_download_url' 2>/dev/null || true)"
-          if [ -n "$PREVIOUS_APK_URL" ]; then
+          EXPECTED_CODE="$((1000 + GITHUB_RUN_NUMBER))"
+          EXPECTED_NAME="0.2.${GITHUB_RUN_NUMBER}"
+
+          # Do not silently skip signing/version continuity if the Releases API
+          # is unavailable or a prior release exists without its APK asset.
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/latest" > /tmp/zuno-latest-release.json 2>/dev/null; then
+            PREVIOUS_APK_URL="$(jq -r '.assets[] | select(.name == "app-release.apk" and .state == "uploaded") | .browser_download_url' /tmp/zuno-latest-release.json | head -n 1)"
+            test -n "$PREVIOUS_APK_URL" || { echo "::error::Latest published Release has no uploaded app-release.apk; refusing to bypass update continuity checks"; exit 1; }
             curl --fail --location --silent --show-error "$PREVIOUS_APK_URL" -o /tmp/zuno-previous-release.apk
             PREVIOUS_REPORT="$("$APKSIGNER" verify --verbose --print-certs /tmp/zuno-previous-release.apk)"
             PREVIOUS_CERT_SHA256="$(printf '%s\\n' "$PREVIOUS_REPORT" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print $2; exit}' | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
             test -n "$PREVIOUS_CERT_SHA256" || { echo "::error::Could not read previous Release APK signer fingerprint"; exit 1; }
             test "$APK_CERT_SHA256" = "$PREVIOUS_CERT_SHA256" || { echo "::error::Release signer changed since the previous published APK; refusing an incompatible update"; exit 1; }
-            echo "APK signer certificate matches the previous published Release."
+
+            PREVIOUS_BADGING="$("$AAPT" dump badging /tmp/zuno-previous-release.apk)"
+            PREVIOUS_PACKAGE="$(printf '%s\\n' "$PREVIOUS_BADGING" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
+            PREVIOUS_CODE="$(printf '%s\\n' "$PREVIOUS_BADGING" | sed -n "s/^package:.*versionCode='\\([^']*\\)'.*/\\1/p" | head -n 1)"
+            test "$PREVIOUS_PACKAGE" = "com.mm2ultimatehub.zunoapk" || { echo "::error::Previous Release package ID is unexpected: $PREVIOUS_PACKAGE"; exit 1; }
+            [[ "$PREVIOUS_CODE" =~ ^[0-9]+$ ]] || { echo "::error::Previous Release versionCode is missing or invalid"; exit 1; }
+            test "$EXPECTED_CODE" -gt "$PREVIOUS_CODE" || { echo "::error::New versionCode $EXPECTED_CODE must be greater than previous Release versionCode $PREVIOUS_CODE"; exit 1; }
+            echo "APK signer, package ID and versionCode are compatible with the previous published Release."
           else
-            echo "::warning::No previous published APK asset found; signer continuity cannot be compared on this first release."
+            RELEASES_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=1" 2>/dev/null)" || { echo "::error::Could not query GitHub Releases to establish signing continuity"; exit 1; }
+            RELEASE_COUNT="$(printf '%s' "$RELEASES_JSON" | jq 'length')"
+            test "$RELEASE_COUNT" -eq 0 || { echo "::error::A previous Release exists, but latest-release lookup failed; refusing to bypass signing continuity"; exit 1; }
+            echo "::warning::No previous Release exists; this is the first published APK, so continuity comparison is not applicable."
           fi
           BADGING="$("$AAPT" dump badging "$APK")"
           PACKAGE_LINE="$(printf '%s\n' "$BADGING" | grep -m1 '^package:')"
           PACKAGE_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -E "s/^package: name='([^']+)'.*/\\1/")"
           APK_VERSION_CODE="$(printf '%s\n' "$PACKAGE_LINE" | sed -E "s/.*versionCode='([^']+)'.*/\\1/")"
           APK_VERSION_NAME="$(printf '%s\n' "$PACKAGE_LINE" | sed -E "s/.*versionName='([^']+)'.*/\\1/")"
-          EXPECTED_CODE="$((1000 + GITHUB_RUN_NUMBER))"
-          EXPECTED_NAME="0.2.${GITHUB_RUN_NUMBER}"
-
           test "$PACKAGE_NAME" = "com.mm2ultimatehub.zunoapk" || { echo "::error::Unexpected package id: $PACKAGE_NAME"; exit 1; }
           test "$APK_VERSION_CODE" = "$EXPECTED_CODE" || { echo "::error::Expected versionCode $EXPECTED_CODE, got $APK_VERSION_CODE"; exit 1; }
           test "$APK_VERSION_NAME" = "$EXPECTED_NAME" || { echo "::error::Expected versionName $EXPECTED_NAME, got $APK_VERSION_NAME"; exit 1; }
