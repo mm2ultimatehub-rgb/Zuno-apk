@@ -764,18 +764,19 @@ async function checkZunoUpdate(){
   if(response.status===404){badge.textContent='Yayın bulunamadı';title.textContent='Henüz APK sürümü yayınlanmamış';message.textContent='GitHub Releases bölümüne imzalı APK yayınlandığında burada görünür.';return}
   if(!response.ok)throw new Error('GitHub yanıtı: HTTP '+response.status);
   const release=await response.json();zunoLatestRelease=release;
-  const apk=(release.assets||[]).find(a=>/\.apk$/i.test(a.name));
+  const tagMatch=(release.tag_name||'').match(/^zuno-apk-(\d+\.\d+\.\d+)$/);
+  const apk=(release.assets||[]).find(a=>a.name==='app-release.apk'&&a.state==='uploaded');
+  const digestValid=/^sha256:[a-f0-9]{64}$/i.test(apk?.digest||'');
   const meta=document.querySelector('meta[name="zuno-app-version"]')?.content?.trim()||'';
   const versionPattern=/^(\d+)\.(\d+)\.(\d+)$/;
   const currentMatch=meta.match(versionPattern);
-  const tagMatch=(release.tag_name||'').match(/(\d+\.\d+\.\d+)/);
   const current=currentMatch?currentMatch.slice(1).map(Number):null;
   const latest=tagMatch?tagMatch[1].split('.').map(Number):null;
   const compare=(a,b)=>{for(let i=0;i<3;i++){if(a[i]!==b[i])return a[i]-b[i]}return 0};
   const isPages=location.hostname.endsWith('.github.io');
   const canCompare=!!(current&&latest);
   const newer=canCompare?compare(latest,current)>0:false;
-  const offer=!!apk&&(isPages||!canCompare||newer);
+  const offer=!!apk&&digestValid&&!!latest&&(isPages||!canCompare||newer);
   title.textContent=release.name||release.tag_name||'ZUNO sürümü';
   if(isPages){
    badge.textContent='Son APK hazır';title.textContent='En son yayınlanan ZUNO APK';
@@ -796,7 +797,9 @@ async function checkZunoUpdate(){
    else{download.target='_blank';download.textContent=isPages?'Son APK’yı indir':'APK’yı tarayıcıda indir'}
    if(apk.digest)details.textContent+=' · SHA-256 mevcut';
    details.textContent='Dosya: '+apk.name+' · '+(apk.size?((apk.size/1024/1024).toFixed(2)+' MB'):'Boyut belirtilmemiş')+' · '+(release.published_at?new Date(release.published_at).toLocaleDateString():'');
-  }else if(!apk){details.textContent='Bu Release içinde .apk dosyası bulunamadı.'}
+  }else if(!apk){details.textContent='Yayınlanmış app-release.apk dosyası bulunamadı.'}
+  else if(!digestValid){details.textContent='Release APK için geçerli SHA-256 özeti yok. Güvenli güncelleme sunulmadı.'}
+  else if(!latest){details.textContent='Release etiketi beklenen zuno-apk-X.Y.Z biçiminde değil; sürüm kontrolü durduruldu.'}
  }catch(error){badge.textContent='Kontrol başarısız';title.textContent='Sürüm kontrol edilemedi';message.textContent='İnternet bağlantısını kontrol edip tekrar dene.';details.textContent=String(error.message||error)}
  finally{loader.classList.remove('active');button.disabled=false;button.textContent='Yeniden denetle'}
 }
