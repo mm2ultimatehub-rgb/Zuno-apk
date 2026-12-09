@@ -17,6 +17,11 @@ const [plugin, activity, manifest, html] = await Promise.all([
 ]);
 
 if (!plugin.includes("class ZunoUpdaterPlugin")) throw new Error("ZunoUpdater plugin class is missing.");
+if (!plugin.includes("OFFICIAL_RELEASE_APK_PATH.matcher(path).matches()")) throw new Error("Native updater does not enforce the exact official Release APK path.");
+if (!plugin.includes("uri.getUserInfo() != null") || !plugin.includes("uri.getQuery() != null") || !plugin.includes("uri.getFragment() != null")) throw new Error("Native updater URL authority/query validation is incomplete.");
+if (!html.includes("function isOfficialZunoReleaseApk(release, asset)")) throw new Error("Web updater is missing official Release asset validation.");
+if (!html.includes("asset.name==='app-release.apk'&&asset.state==='uploaded'")) throw new Error("Web updater does not select only app-release.apk.");
+if (!html.includes("isOfficialZunoReleaseApk(release,apk)")) throw new Error("Web updater does not validate the GitHub download URL.");
 if (!activity.includes("registerPlugin(ZunoUpdaterPlugin.class)")) throw new Error("ZunoUpdater was not registered.");
 if (!manifest.includes("REQUEST_INSTALL_PACKAGES")) throw new Error("APK install permission is missing.");
 if (!html.includes('src="./capacitor.js"')) throw new Error("Capacitor runtime was not added to the native web bundle.");

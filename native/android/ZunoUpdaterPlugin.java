@@ -18,11 +18,13 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.InputStream;
 import java.security.MessageDigest;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 @CapacitorPlugin(name = "ZunoUpdater")
 public class ZunoUpdaterPlugin extends Plugin {
-    private static final String RELEASE_PATH_PREFIX =
-        "/mm2ultimatehub-rgb/Zuno-apk/releases/download/";
+    private static final Pattern OFFICIAL_RELEASE_APK_PATH = Pattern.compile(
+        "^/mm2ultimatehub-rgb/Zuno-apk/releases/download/zuno-apk-[0-9]+\\.[0-9]+\\.[0-9]+/app-release\\.apk$"
+    );
 
     private DownloadManager downloadManager() {
         return (DownloadManager) getContext().getSystemService(Context.DOWNLOAD_SERVICE);
@@ -39,8 +41,11 @@ public class ZunoUpdaterPlugin extends Plugin {
         if (!"https".equalsIgnoreCase(uri.getScheme())
             || !"github.com".equalsIgnoreCase(host)
             || path == null
-            || !path.startsWith(RELEASE_PATH_PREFIX)
-            || !path.toLowerCase(Locale.ROOT).endsWith(".apk")) {
+            || !OFFICIAL_RELEASE_APK_PATH.matcher(path).matches()
+            || uri.getPort() != -1
+            || uri.getUserInfo() != null
+            || uri.getQuery() != null
+            || uri.getFragment() != null) {
             call.reject("Yalnızca resmî ZUNO GitHub Release APK bağlantısı indirilebilir.");
             return;
         }
