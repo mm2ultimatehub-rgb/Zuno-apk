@@ -40,3 +40,12 @@ test("rejects missing signature and package metadata", () => {
     versionName: null
   });
 });
+
+test("rejects malformed, zero and unsafe Android version codes", () => {
+  for (const value of ["0", "-1", "1.5", "abc", "9007199254740992"]) {
+    const parsed = parseApkMetadata(
+      "package: name='com.example.app' versionCode='" + value + "' versionName='1.0'"
+    );
+    assert.equal(parsed.versionCode, null, "versionCode " + value + " must be rejected");
+  }
+});
