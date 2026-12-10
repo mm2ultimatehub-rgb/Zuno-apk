@@ -18,10 +18,14 @@ export function parseApkMetadata(output) {
   const line = String(output || "").split(/\r?\n/).find(value => value.startsWith("package:")) || "";
   const packageName = (line.match(/name='([^']+)'/) || [])[1] || null;
   const versionCodeText = (line.match(/versionCode='([^']+)'/) || [])[1];
+  const parsedVersionCode = versionCodeText && /^[1-9][0-9]*$/.test(versionCodeText)
+    ? Number(versionCodeText)
+    : null;
+  const versionCode = Number.isSafeInteger(parsedVersionCode) ? parsedVersionCode : null;
   const versionName = (line.match(/versionName='([^']+)'/) || [])[1] || null;
   return {
     packageName,
-    versionCode: versionCodeText === undefined ? null : Number(versionCodeText),
+    versionCode,
     versionName
   };
 }
