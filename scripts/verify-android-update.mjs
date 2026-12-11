@@ -19,6 +19,12 @@ const [plugin, activity, manifest, html] = await Promise.all([
 if (!plugin.includes("class ZunoUpdaterPlugin")) throw new Error("ZunoUpdater plugin class is missing.");
 if (!plugin.includes("OFFICIAL_RELEASE_APK_PATH.matcher(path).matches()")) throw new Error("Native updater does not enforce the exact official Release APK path.");
 if (!plugin.includes("uri.getUserInfo() != null") || !plugin.includes("uri.getQuery() != null") || !plugin.includes("uri.getFragment() != null")) throw new Error("Native updater URL authority/query validation is incomplete.");
+if (!plugin.includes("expectedSha256.equalsIgnoreCase(actualSha256)")) throw new Error("Native updater does not verify the downloaded APK SHA-256 digest.");
+if (!plugin.includes("verifyDownloadedUpdate(apkUri)")) throw new Error("Native updater does not inspect the APK package before opening Android's installer.");
+if (!plugin.includes("getPackageArchiveInfo(") || !plugin.includes("candidate.packageName")) throw new Error("Native updater does not verify the downloaded APK package ID.");
+if (!plugin.includes("candidateVersionCode <= installedVersionCode")) throw new Error("Native updater does not reject same-version or downgraded APKs.");
+if (!plugin.includes("signerFingerprints(candidate).equals(signerFingerprints(installed))")) throw new Error("Native updater does not enforce signing-certificate continuity on the device.");
+if (!plugin.includes("getUriForDownloadedFile(idValue)")) throw new Error("Native updater does not require a completed DownloadManager APK.");
 if (!html.includes("function isOfficialZunoReleaseApk(release, asset)")) throw new Error("Web updater is missing official Release asset validation.");
 if (!html.includes("asset.name==='app-release.apk'&&asset.state==='uploaded'")) throw new Error("Web updater does not select only app-release.apk.");
 if (!html.includes("isOfficialZunoReleaseApk(release,apk)")) throw new Error("Web updater does not validate the GitHub download URL.");
@@ -26,4 +32,4 @@ if (!activity.includes("registerPlugin(ZunoUpdaterPlugin.class)")) throw new Err
 if (!manifest.includes("REQUEST_INSTALL_PACKAGES")) throw new Error("APK install permission is missing.");
 if (!html.includes('src="./capacitor.js"')) throw new Error("Capacitor runtime was not added to the native web bundle.");
 
-console.log("Native updater source, registration, install permission and runtime wiring are valid.");
+console.log("Native updater source, package ID, versionCode, signing continuity, install permission and runtime wiring are valid.");
