@@ -3,6 +3,9 @@ package com.mm2ultimatehub.zunoapk;
 import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -15,9 +18,13 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.security.MessageDigest;
 import java.util.Locale;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 @CapacitorPlugin(name = "ZunoUpdater")
@@ -166,6 +173,11 @@ public class ZunoUpdaterPlugin extends Plugin {
                 return;
             }
 
+            // Verify the actual package on-device, not only the GitHub asset hash.
+            // This blocks a wrong package, downgrade, or signer change before
+            // Android's installer is opened.
+            verifyDownloadedUpdate(apkUri);
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && !getContext().getPackageManager().canRequestPackageInstalls()) {
                 Intent settings = new Intent(
@@ -193,8 +205,106 @@ public class ZunoUpdaterPlugin extends Plugin {
             result.put("sha256", actualSha256);
             call.resolve(result);
         } catch (Exception error) {
-            call.reject("Android APK kurulum ekranı açılamadı: " + error.getMessage(), error);
+            call.reject("Güvenli güncelleme doğrulaması veya Android kurulum ekranı açılamadı: "
+                + error.getMessage(), error);
         }
+    }
+
+    private void verifyDownloadedUpdate(Uri apkUri) throws Exception {
+        File cachedApk = File.createTempFile(
+            "zuno-update-verify-", ".apk", getContext().getCacheDir()
+        );
+        try {
+            try (InputStream input = getContext().getContentResolver().openInputStream(apkUri);
+                 FileOutputStream output = new FileOutputStream(cachedApk)) {
+                if (input == null) {
+                    throw new IllegalStateException("İndirilen APK dosyası okunamıyor.");
+                }
+                byte[] buffer = new byte[16 * 1024];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, count);
+                }
+                output.flush();
+            }
+
+            PackageManager packageManager = getContext().getPackageManager();
+            int packageFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? PackageManager.GET_SIGNING_CERTIFICATES
+                : PackageManager.GET_SIGNATURES;
+
+            PackageInfo candidate = packageManager.getPackageArchiveInfo(
+                cachedApk.getAbsolutePath(), packageFlags
+            );
+            if (candidate == null) {
+                throw new IllegalStateException("İndirilen dosya geçerli bir Android APK değil.");
+            }
+            if (!getContext().getPackageName().equals(candidate.packageName)) {
+                throw new IllegalStateException("APK paket kimliği mevcut ZUNO uygulamasıyla eşleşmiyor.");
+            }
+
+            PackageInfo installed = packageManager.getPackageInfo(
+                getContext().getPackageName(), packageFlags
+            );
+            long candidateVersionCode = getVersionCode(candidate);
+            long installedVersionCode = getVersionCode(installed);
+            if (candidateVersionCode <= installedVersionCode) {
+                throw new IllegalStateException(
+                    "Güncelleme sürüm kodu mevcut sürümden yüksek değil ("
+                        + candidateVersionCode + " <= " + installedVersionCode + ")."
+                );
+            }
+
+            if (!signerFingerprints(candidate).equals(signerFingerprints(installed))) {
+                throw new IllegalStateException(
+                    "APK imza sertifikası kurulu ZUNO uygulamasından farklı. Güncelleme engellendi."
+                );
+            }
+        } finally {
+            if (cachedApk.exists()) {
+                cachedApk.delete();
+            }
+        }
+    }
+
+    private long getVersionCode(PackageInfo info) {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+            ? info.getLongVersionCode()
+            : (long) info.versionCode;
+    }
+
+    private Set<String> signerFingerprints(PackageInfo info) throws Exception {
+        Signature[] signers;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (info.signingInfo == null) {
+                throw new IllegalStateException("APK imza bilgisi okunamadı.");
+            }
+            signers = info.signingInfo.getApkContentsSigners();
+        } else {
+            signers = info.signatures;
+        }
+
+        if (signers == null || signers.length == 0) {
+            throw new IllegalStateException("APK imza sertifikası bulunamadı.");
+        }
+
+        Set<String> fingerprints = new TreeSet<>();
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        for (Signature signer : signers) {
+            if (signer == null) {
+                throw new IllegalStateException("APK imza sertifikası geçersiz.");
+            }
+            fingerprints.add(toHex(digest.digest(signer.toByteArray())));
+        }
+        return fingerprints;
+    }
+
+    private String toHex(byte[] bytes) {
+        StringBuilder output = new StringBuilder(bytes.length * 2);
+        for (byte value : bytes) {
+            output.append(String.format(Locale.ROOT, "%02x", value & 0xff));
+        }
+        return output.toString();
     }
 
     private String sha256(Uri uri) throws Exception {
@@ -210,10 +320,6 @@ public class ZunoUpdaterPlugin extends Plugin {
             }
         }
 
-        StringBuilder output = new StringBuilder(64);
-        for (byte value : digest.digest()) {
-            output.append(String.format(Locale.ROOT, "%02x", value & 0xff));
-        }
-        return output.toString();
+        return toHex(digest.digest());
     }
 }
