@@ -19,6 +19,13 @@ on:
 permissions:
   contents: write
 
+# Serialize signing-continuity checks and Release publication. Without this,
+# two push builds can both compare against the same previous Release and race
+# while publishing different versionCodes.
+concurrency:
+  group: zuno-android-release-main
+  cancel-in-progress: false
+
 jobs:
   release-apk:
     runs-on: ubuntu-latest
