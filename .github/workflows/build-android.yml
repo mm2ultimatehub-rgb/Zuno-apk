@@ -114,12 +114,40 @@ jobs:
               }
           }
           GRADLE
+      - name: Configure resilient Maven Central mirror
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.gradle"
+          cat > "$HOME/.gradle/zuno-repositories.init.gradle" <<'GRADLE'
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+          def redirectCentral = { handler ->
+              handler.all { repository ->
+                  if (repository instanceof MavenArtifactRepository &&
+                      repository.url.toString().contains("repo.maven.apache.org/maven2")) {
+                      repository.url = uri("https://maven-central.storage-download.googleapis.com/maven2")
+                  }
+              }
+          }
+
+          gradle.settingsEvaluated { settings ->
+              redirectCentral(settings.pluginManagement.repositories)
+              try {
+                  redirectCentral(settings.dependencyResolutionManagement.repositories)
+              } catch (ignored) {}
+          }
+
+          gradle.beforeProject { project ->
+              redirectCentral(project.buildscript.repositories)
+              redirectCentral(project.repositories)
+          }
+          GRADLE
       - name: Build signed release APK
         env:
           ZUNO_KEYSTORE_PASSWORD: ${{ secrets.ZUNO_KEYSTORE_PASSWORD }}
           ZUNO_KEY_ALIAS: ${{ secrets.ZUNO_KEY_ALIAS }}
           ZUNO_KEY_PASSWORD: ${{ secrets.ZUNO_KEY_PASSWORD }}
-        run: cd android && chmod +x gradlew && ./gradlew assembleRelease
+        run: cd android && chmod +x gradlew && ./gradlew --init-script "$HOME/.gradle/zuno-repositories.init.gradle" assembleRelease
       - name: Verify APK signature and version metadata
         shell: bash
         env:
