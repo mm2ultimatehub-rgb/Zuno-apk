@@ -4,6 +4,10 @@ const pluginPath = "android/app/src/main/java/com/mm2ultimatehub/zunoapk/ZunoUpd
 const activityPath = "android/app/src/main/java/com/mm2ultimatehub/zunoapk/MainActivity.java";
 const manifestPath = "android/app/src/main/AndroidManifest.xml";
 const webPath = "www/index.html";
+const expectedVersion = process.env.VERSION_NAME || "";
+if (!/^0\\.2\\.\\d+$/.test(expectedVersion)) {
+  throw new Error("VERSION_NAME must be stamped from the current GitHub Actions run number.");
+}
 
 for (const file of [pluginPath, activityPath, manifestPath, "www/capacitor.js", webPath]) {
   await access(file);
@@ -31,5 +35,17 @@ if (!html.includes("isOfficialZunoReleaseApk(release,apk)")) throw new Error("We
 if (!activity.includes("registerPlugin(ZunoUpdaterPlugin.class)")) throw new Error("ZunoUpdater was not registered.");
 if (!manifest.includes("REQUEST_INSTALL_PACKAGES")) throw new Error("APK install permission is missing.");
 if (!html.includes('src="./capacitor.js"')) throw new Error("Capacitor runtime was not added to the native web bundle.");
+
+const versionMeta = html.match(/<meta\\s+name="zuno-app-version"\\s+content="([^"]+)"/i);
+if (!versionMeta || versionMeta[1] !== expectedVersion) {
+  throw new Error("Native web bundle version does not match this Actions run: expected "
+    + expectedVersion + ", got " + (versionMeta ? versionMeta[1] : "missing"));
+}
+const versionParts = expectedVersion.split(".").map(Number);
+const expectedVersionCode = 1000 + versionParts[2];
+if (!Number.isSafeInteger(expectedVersionCode) || expectedVersionCode <= 1000) {
+  throw new Error("Derived Android versionCode is invalid.");
+}
+console.log("Verified version stamp: " + expectedVersion + " (expected Android versionCode " + expectedVersionCode + ").");
 
 console.log("Native updater source, package ID, versionCode, signing continuity, install permission and runtime wiring are valid.");
