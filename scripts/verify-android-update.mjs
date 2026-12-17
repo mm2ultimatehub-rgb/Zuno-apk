@@ -49,4 +49,3 @@ if (!Number.isSafeInteger(expectedVersionCode) || expectedVersionCode <= 1000) {
 console.log("Verified version stamp: " + expectedVersion + " (expected Android versionCode " + expectedVersionCode + ").");
 
 console.log("Native updater source, package ID, versionCode, signing continuity, install permission and runtime wiring are valid.");
-}
