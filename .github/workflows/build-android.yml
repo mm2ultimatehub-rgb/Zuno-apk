@@ -72,6 +72,8 @@ jobs:
       - name: Sync native project
         run: npx cap sync android
       - name: Configure and verify native APK updater
+        env:
+          VERSION_NAME: 0.2.${{ github.run_number }}
         run: |
           node scripts/configure-android.mjs
           node scripts/verify-android-update.mjs
