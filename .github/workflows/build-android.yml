@@ -46,7 +46,7 @@ jobs:
         with:
           packages: platform-tools platforms;android-35 build-tools;35.0.0
       - name: Install web and Capacitor dependencies
-        run: npm ci
+        run: npm install --no-audit --no-fund
       - name: Prepare web app
         run: npm run prepare:web
       - name: Stamp native app version for update checker
