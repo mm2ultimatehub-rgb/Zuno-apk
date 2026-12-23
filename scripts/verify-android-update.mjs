@@ -32,6 +32,9 @@ if (!plugin.includes("getUriForDownloadedFile(idValue)")) throw new Error("Nativ
 if (!html.includes("function isOfficialZunoReleaseApk(release, asset)")) throw new Error("Web updater is missing official Release asset validation.");
 if (!html.includes("asset.name==='app-release.apk'&&asset.state==='uploaded'")) throw new Error("Web updater does not select only app-release.apk.");
 if (!html.includes("isOfficialZunoReleaseApk(release,apk)")) throw new Error("Web updater does not validate the GitHub download URL.");
+if (!html.includes("const savedTag=localStorage.getItem('zunoApkUpdateTag')")) throw new Error("Updater does not bind a persisted DownloadManager ID to a specific Release tag.");
+if (!html.includes("if(savedTag!==(release?.tag_name||'')){zunoUpdateDownloadId=null;localStorage.removeItem('zunoApkUpdateDownloadId');localStorage.setItem('zunoApkUpdateTag',release?.tag_name||'')}")) throw new Error("Updater does not discard a stale download ID when the latest Release changes.");
+if (!html.includes("installApk({downloadId:zunoUpdateDownloadId,sha256:apk.digest})")) throw new Error("Updater does not pass the current Release asset digest into native installation verification.");
 if (!activity.includes("registerPlugin(ZunoUpdaterPlugin.class)")) throw new Error("ZunoUpdater was not registered.");
 if (!manifest.includes("REQUEST_INSTALL_PACKAGES")) throw new Error("APK install permission is missing.");
 if (!html.includes('src="./capacitor.js"')) throw new Error("Capacitor runtime was not added to the native web bundle.");
