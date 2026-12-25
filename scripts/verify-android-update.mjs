@@ -22,8 +22,9 @@ for (const section of ["dependencies", "devDependencies", "optionalDependencies"
     throw new Error("package-lock.json does not match package.json " + section + ".");
   }
 }
-if (!/\\bnpm ci\\b/.test(workflow)) {
-  throw new Error("Android Release workflow must install dependencies with npm ci.");
+const usesNpmCi = workflow.split(/\r?\n/).some((line) => /^\s*npm\s+ci(?:\s|$)/.test(line));
+if (!usesNpmCi) {
+  throw new Error("Android Release workflow must contain an executable npm ci command.");
 }
 if (!/^0\.2\.\d+$/.test(expectedVersion)) {
   throw new Error("VERSION_NAME must be stamped from the current GitHub Actions run number.");
