@@ -579,7 +579,7 @@ async function inspectZunoProjectArchive(blob) {
     } else {
       expandedBytes += fileSize;
     }
-    normalizedPaths.push(normalized.replace(/^\\.\\//, ""));
+    normalizedPaths.push(normalized);
   }
   if (expandedBytes > MAX_EXPANDED_BYTES) {
     failures.push("Açılmış toplam dosya boyutu 160 MiB sınırını aşıyor.");
