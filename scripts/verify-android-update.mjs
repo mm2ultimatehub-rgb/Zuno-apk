@@ -5,6 +5,26 @@ const activityPath = "android/app/src/main/java/com/mm2ultimatehub/zunoapk/MainA
 const manifestPath = "android/app/src/main/AndroidManifest.xml";
 const webPath = "www/index.html";
 const expectedVersion = process.env.VERSION_NAME || "";
+const [packageJson, lockJson, workflow] = await Promise.all([
+  readFile("package.json", "utf8").then(JSON.parse),
+  readFile("package-lock.json", "utf8").then(JSON.parse),
+  readFile(".github/workflows/build-android.yml", "utf8")
+]);
+if (!Number.isInteger(lockJson.lockfileVersion) || lockJson.lockfileVersion < 3) {
+  throw new Error("A modern npm lockfile (lockfileVersion >= 3) is required.");
+}
+const lockedRoot = lockJson.packages?.[""];
+if (!lockedRoot) throw new Error("package-lock.json is missing its root package metadata.");
+for (const section of ["dependencies", "devDependencies", "optionalDependencies"]) {
+  const declared = packageJson[section] || {};
+  const locked = lockedRoot[section] || {};
+  if (JSON.stringify(Object.entries(declared).sort()) !== JSON.stringify(Object.entries(locked).sort())) {
+    throw new Error("package-lock.json does not match package.json " + section + ".");
+  }
+}
+if (!/\\bnpm ci\\b/.test(workflow)) {
+  throw new Error("Android Release workflow must install dependencies with npm ci.");
+}
 if (!/^0\.2\.\d+$/.test(expectedVersion)) {
   throw new Error("VERSION_NAME must be stamped from the current GitHub Actions run number.");
 }
