@@ -278,6 +278,7 @@ html[data-glass="1"] .ind{background:linear-gradient(165deg,rgba(var(--accent-rg
   <button class="build-upload" type="button" onclick="document.getElementById('buildZipFile').click()"><span class="build-upload-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span><b>Proje ZIP dosyası seç</b><small>Hazır web çıktısı · En fazla 20 MiB</small></span></button>
   <input id="buildZipFile" type="file" accept=".zip,application/zip" hidden>
   <small class="build-file-name" id="buildZipName">ZIP seçilmedi · Yukarıdaki projeyi kullanacağız.</small>
+  <div class="build-info" id="buildPreflightStatus" role="status" aria-live="polite" style="margin-top:9px">APK ön kontrolü: Kaynak dosyalar seçildiğinde ZIP yapısı, giriş dosyası ve boyut sınırları derleme başlamadan denetlenir.</div>
   <div class="build-field-grid" style="margin-top:10px">
    <button class="build-upload" type="button" onclick="document.getElementById('buildFiles').click()"><span class="build-upload-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span><b>Dosyaları tek tek seç</b><small>HTML, CSS, JS, görsel, font ve diğer varlıklar</small></span></button>
    <button class="build-upload" type="button" onclick="document.getElementById('buildFolderInput').click()"><span class="build-upload-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8A1.5 1.5 0 0 1 20.5 9.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M12 11v5m-2-2 2 2 2-2"/></svg></span><span><b>Komple klasörü seç</b><small>Proje klasörünün tamamını ekle</small></span></button>
@@ -534,6 +535,80 @@ async function checkBuilderConnection() {
   }
 }
 
+async function inspectZunoProjectArchive(blob) {
+  const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
+  const MAX_EXPANDED_BYTES = 160 * 1024 * 1024;
+  const MAX_FILES = 2000;
+  const failures = [];
+  if (!blob || !Number.isFinite(blob.size) || blob.size < 1) {
+    return { ok: false, failures: ["Proje arşivi boş."] };
+  }
+  if (blob.size > MAX_SOURCE_BYTES) {
+    return { ok: false, failures: ["Sıkıştırılmış ZIP 20 MiB sınırını aşıyor."] };
+  }
+
+  let archive;
+  try {
+    archive = await JSZip.loadAsync(blob, { checkCRC32: false, createFolders: true });
+  } catch (error) {
+    return { ok: false, failures: ["ZIP okunamadı: " + (error.message || error)] };
+  }
+
+  const entries = Object.values(archive.files).filter(entry => !entry.dir);
+  if (!entries.length) failures.push("ZIP içinde dosya bulunamadı.");
+  if (entries.length > MAX_FILES) failures.push("Dosya sayısı 2.000 sınırını aşıyor.");
+
+  let expandedBytes = 0;
+  const normalizedPaths = [];
+  for (const entry of entries) {
+    const rawPath = String(entry.unsafeOriginalName || entry.name || "");
+    const normalized = rawPath.replace(/\\/g, "/");
+    const segments = normalized.split("/");
+    if (!normalized || normalized.startsWith("/") || /^[a-z]:/i.test(normalized)
+      || segments.some(segment => segment === ".." || segment === ".")) {
+      failures.push("Güvensiz dosya yolu bulundu: " + rawPath);
+      continue;
+    }
+    const unixType = (Number(entry.unixPermissions) || 0) & 0o170000;
+    if (unixType === 0o120000) {
+      failures.push("Sembolik bağlantılara izin verilmiyor: " + rawPath);
+    }
+    const fileSize = Number(entry._data?.uncompressedSize);
+    if (!Number.isSafeInteger(fileSize) || fileSize < 0) {
+      failures.push("Dosya boyutu okunamadı: " + rawPath);
+    } else {
+      expandedBytes += fileSize;
+    }
+    normalizedPaths.push(normalized.replace(/^\\.\\//, ""));
+  }
+  if (expandedBytes > MAX_EXPANDED_BYTES) {
+    failures.push("Açılmış toplam dosya boyutu 160 MiB sınırını aşıyor.");
+  }
+
+  const available = new Set(normalizedPaths);
+  const candidates = ["index.html", "dist/index.html", "build/index.html", "www/index.html"];
+  let entryPoint = candidates.find(name => available.has(name)) || "";
+  if (!entryPoint) {
+    const topLevel = new Set(normalizedPaths.map(name => name.split("/")[0]).filter(Boolean));
+    const hasRootFiles = normalizedPaths.some(name => !name.includes("/"));
+    if (topLevel.size === 1 && !hasRootFiles) {
+      const prefix = [...topLevel][0] + "/";
+      entryPoint = candidates.map(name => prefix + name).find(name => available.has(name)) || "";
+    }
+  }
+  if (!entryPoint) {
+    failures.push("index.html bulunamadı. ZIP kökünde veya dist/, build/, www/ klasöründe olmalı.");
+  }
+
+  return {
+    ok: failures.length === 0,
+    failures,
+    fileCount: entries.length,
+    expandedBytes,
+    entryPoint
+  };
+}
+
 async function startProjectBuild() {
   const button = document.getElementById("startBuildBtn");
   if (button.disabled) return;
@@ -571,8 +646,12 @@ async function startProjectBuild() {
     return;
   }
   const selectedSize = selectedFiles.reduce((sum, file) => sum + file.size, 0);
-  if ((sourceZip?.size || 0) + selectedSize > 40 * 1024 * 1024) {
-    buildLog.textContent = "Kaynak dosyaların toplamı 20 MiB sınırını aşıyor.";
+  if (sourceZip && sourceZip.size > 20 * 1024 * 1024) {
+    buildLog.textContent = "ZIP dosyası 20 MiB sınırını aşıyor. Daha küçük bir web build ZIP'i hazırla.";
+    return;
+  }
+  if (!sourceZip && selectedSize > 160 * 1024 * 1024) {
+    buildLog.textContent = "Seçilen dosyaların açılmış toplam boyutu 160 MiB sınırını aşıyor.";
     return;
   }
   if (!sourceZip && selectedFiles.length && !selectedFiles.some(file => ["index.html", "index.htm"].includes((file.webkitRelativePath || file.name).split("/").pop().toLowerCase()))) {
@@ -645,6 +724,23 @@ async function startProjectBuild() {
         type: "blob", compression: "DEFLATE", compressionOptions: { level: 5 }
       });
     }
+
+    const preflightPanel = document.getElementById("buildPreflightStatus");
+    if (preflightPanel) preflightPanel.textContent = "APK ön kontrolü çalışıyor…";
+    const preflight = await inspectZunoProjectArchive(projectBlob);
+    const archiveSizeMiB = (projectBlob.size / 1024 / 1024).toFixed(2);
+    const expandedMiB = (preflight.expandedBytes / 1024 / 1024).toFixed(2);
+    if (!preflight.ok) {
+      const reasons = preflight.failures.join(" · ");
+      if (preflightPanel) preflightPanel.textContent = "Ön kontrol başarısız: " + reasons;
+      throw new Error("APK ön kontrolü başarısız: " + reasons);
+    }
+    if (preflightPanel) {
+      preflightPanel.textContent = "Ön kontrol geçti · " + preflight.fileCount
+        + " dosya · " + archiveSizeMiB + " MiB ZIP · " + expandedMiB
+        + " MiB açılmış · Giriş: " + preflight.entryPoint;
+    }
+    buildLog.textContent = "Ön kontrol geçti. ZIP yapısı ve Android Builder sınırları uygun. Derleme isteği hazırlanıyor…";
 
     const launchExtension = launchFile ? launchFile.name.split(".").pop().toLowerCase() : "";
     const iconExtension = iconFile ? iconFile.name.split(".").pop().toLowerCase() : "";
