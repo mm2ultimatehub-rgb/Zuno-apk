@@ -42,13 +42,13 @@ const [plugin, activity, manifest, html] = await Promise.all([
   readFile(webPath, "utf8")
 ]);
 
-const inlineScripts = [...html.matchAll(/<script\\b([^>]*)>([\\s\\S]*?)<\\/script\\s*>/gi)]
-  .filter((match) => !/\\bsrc\\s*=/.test(match[1]) && match[2].trim());
+const inlineScripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)]
+  .filter((match) => !/\bsrc\s*=/.test(match[1]) && match[2].trim());
 if (inlineScripts.length === 0) throw new Error("No inline application JavaScript was found to validate.");
 for (let index = 0; index < inlineScripts.length; index += 1) {
   const attributes = inlineScripts[index][1];
-  if (/type\\s*=\\s*["'](?:application\\/json|importmap)["']/i.test(attributes)) continue;
-  if (/type\\s*=\\s*["']module["']/i.test(attributes)) {
+  if (/type\s*=\s*["'](?:application\/json|importmap)["']/i.test(attributes)) continue;
+  if (/type\s*=\s*["']module["']/i.test(attributes)) {
     throw new Error("Inline JavaScript modules are not supported by the current syntax verifier.");
   }
   try {
