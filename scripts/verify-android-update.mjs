@@ -1,4 +1,5 @@
 import { access, readFile } from "node:fs/promises";
+import { Script } from "node:vm";
 
 const pluginPath = "android/app/src/main/java/com/mm2ultimatehub/zunoapk/ZunoUpdaterPlugin.java";
 const activityPath = "android/app/src/main/java/com/mm2ultimatehub/zunoapk/MainActivity.java";
@@ -40,6 +41,31 @@ const [plugin, activity, manifest, html] = await Promise.all([
   readFile(manifestPath, "utf8"),
   readFile(webPath, "utf8")
 ]);
+
+const inlineScripts = [...html.matchAll(/<script\\b([^>]*)>([\\s\\S]*?)<\\/script\\s*>/gi)]
+  .filter((match) => !/\\bsrc\\s*=/.test(match[1]) && match[2].trim());
+if (inlineScripts.length === 0) throw new Error("No inline application JavaScript was found to validate.");
+for (let index = 0; index < inlineScripts.length; index += 1) {
+  const attributes = inlineScripts[index][1];
+  if (/type\\s*=\\s*["'](?:application\\/json|importmap)["']/i.test(attributes)) continue;
+  if (/type\\s*=\\s*["']module["']/i.test(attributes)) {
+    throw new Error("Inline JavaScript modules are not supported by the current syntax verifier.");
+  }
+  try {
+    new Script(inlineScripts[index][2], { filename: webPath + ":inline-" + (index + 1) });
+  } catch (error) {
+    throw new Error("Inline JavaScript " + (index + 1) + " has a syntax error: " + error.message);
+  }
+}
+if (!html.includes("async function inspectZunoProjectArchive(blob)")) {
+  throw new Error("APK source archive preflight checker is missing.");
+}
+if (!html.includes("const preflight = await inspectZunoProjectArchive(projectBlob)")) {
+  throw new Error("APK source archive preflight is not run before build dispatch.");
+}
+if (!html.includes("Açılmış toplam dosya boyutu 160 MiB sınırını aşıyor.")) {
+  throw new Error("APK preflight does not enforce the extracted source size limit.");
+}
 
 if (!plugin.includes("class ZunoUpdaterPlugin")) throw new Error("ZunoUpdater plugin class is missing.");
 if (!plugin.includes("OFFICIAL_RELEASE_APK_PATH.matcher(path).matches()")) throw new Error("Native updater does not enforce the exact official Release APK path.");
