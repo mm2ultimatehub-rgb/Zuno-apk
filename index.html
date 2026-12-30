@@ -351,13 +351,11 @@ html[data-glass="1"] .ind{background:linear-gradient(165deg,rgba(var(--accent-rg
  <div class="card build-step">
   <div class="build-step-head"><span class="build-step-number">05</span><div><b>APK oluştur</b><p>Release imzalı APK oluşturulur. Sürüm numarası otomatik artırılır.</p></div></div>
   <details class="build-advanced">
-   <summary>Gelişmiş ayarlar · Yönetici bağlantısı ve paket kimliği</summary>
+   <summary>Uygulama kimliği ve servis durumu</summary>
    <div class="advanced-body">
     <label>Android paket kimliği<input class="field" id="buildPackageName" value="com.zuno.newapp" maxlength="180"></label>
-    <label>Build backend URL<input class="field" id="backendUrl" placeholder="https://zuno-apk-builder.mm2ultimatehub.workers.dev"></label>
-    <label>Build API anahtarı<input class="field" id="buildApiKey" type="password" autocomplete="off" placeholder="Cloudflare Worker erişim anahtarı"></label>
-    <button class="btn secondary" type="button" onclick="checkBuilderConnection()">Build servisi bağlantısını denetle</button>
-    <div class="build-info">Bu bağlantı bir kez yönetici tarafından yapılandırıldığında normal kullanımda bu alanları doldurman gerekmez. API anahtarı yalnızca bu sekmede tutulur; kaynak koda veya projeye yazılmaz.</div>
+    <button class="btn secondary" type="button" onclick="checkBuilderConnection()">Build servisinin durumunu kontrol et</button>
+    <div class="build-info">Build servisi sunucu tarafında yönetilir. Kullanıcıdan API anahtarı istenmez; bağlantı ve GitHub derleme yetkisi yönetici tarafından güvenli biçimde yapılandırılır.</div>
    </div>
   </details>
   <div class="actions" style="margin-top:15px">
@@ -448,8 +446,8 @@ function setupBuild() {
   ).join("") || '<option value="">Henüz proje yok</option>';
 
   const saved = JSON.parse(localStorage.getItem("zunoBuildSettings") || "{}");
-  backendUrl.value = localStorage.getItem("zunoBackendUrl") || "https://zuno-apk-builder.mm2ultimatehub.workers.dev";
-  buildApiKey.value = sessionStorage.getItem("zunoBuildApiKey") || "";
+  backendUrl.value = "https://zuno-apk-builder.mm2ultimatehub.workers.dev";
+  buildApiKey.value = "";
   buildAppName.value = saved.appName || active()?.name || "";
   buildAppNameManual = !!saved.appNameManual;
   buildPackageManual = !!saved.packageManual;
@@ -512,8 +510,7 @@ function saveBuildSettings() {
     launchUrl: launchVideoUrl.value.trim(),
     launchDuration: launchDuration.value
   };
-  localStorage.setItem("zunoBackendUrl", backendUrl.value.trim().replace(/\/$/, ""));
-  sessionStorage.setItem("zunoBuildApiKey", buildApiKey.value.trim());
+  // Backend URL and credentials are managed server-side; never persist API secrets in the browser.
   localStorage.setItem("zunoBuildSettings", JSON.stringify(settings));
   builderStatus.textContent = "Uygulama ayarları bu cihazda kaydedildi.";
   return settings;
@@ -625,8 +622,8 @@ async function startProjectBuild() {
   const iconFile = appIconFile.files?.[0] || null;
   const launchMode = selectedLaunchMode();
   const launchFile = ["image", "video"].includes(launchMode) ? (launchAssetFile.files?.[0] || null) : null;
-  const base = backendUrl.value.trim().replace(/\/$/, "");
-  const apiKey = buildApiKey.value.trim();
+  const base = "https://zuno-apk-builder.mm2ultimatehub.workers.dev";
+  const apiKey = "";
   const appName = buildAppName.value.trim();
   const packageName = buildPackageName.value.trim();
 
@@ -647,10 +644,7 @@ async function startProjectBuild() {
     buildLog.textContent = "Build servisi adresi henüz ayarlanmamış. Gelişmiş ayarlardaki bağlantı yönetici tarafından yapılandırılmalı.";
     return;
   }
-  if (!apiKey) {
-    buildLog.textContent = "Build API anahtarı eksik. Bu gizli anahtar yönetici tarafından oturuma tanımlanmalı.";
-    return;
-  }
+  // Public UI does not collect or store the private Builder access key. The Worker must provide a safe public-user auth flow before builds can be submitted.
   const selectedSize = selectedFiles.reduce((sum, file) => sum + file.size, 0);
   if (sourceZip && sourceZip.size > 20 * 1024 * 1024) {
     buildLog.textContent = "ZIP dosyası 20 MiB sınırını aşıyor. Daha küçük bir web build ZIP'i hazırla.";
@@ -752,7 +746,7 @@ async function startProjectBuild() {
     const iconExtension = iconFile ? iconFile.name.split(".").pop().toLowerCase() : "";
     const response = await fetch(base + "/api/builds", {
       method: "POST",
-      headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         appName,
         packageName,
@@ -774,7 +768,6 @@ async function startProjectBuild() {
       const uploaded = await fetch(base + "/api/builds/" + encodeURIComponent(id) + "/" + kind, {
         method: "PUT",
         headers: {
-          Authorization: "Bearer " + apiKey,
           "Content-Type": file.type || "application/octet-stream",
           "X-Upload-Size": String(file.size)
         },
@@ -790,7 +783,7 @@ async function startProjectBuild() {
 
     const startResponse = await fetch(base + "/api/builds/" + encodeURIComponent(id) + "/start", {
       method: "POST",
-      headers: { Authorization: "Bearer " + apiKey }
+      headers: {}
     });
     const started = await startResponse.json();
     if (!startResponse.ok) throw Error(started.error || "GitHub Actions derlemesi başlatılamadı.");
@@ -801,7 +794,7 @@ async function startProjectBuild() {
     while (Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 4000));
       const check = await fetch(base + "/api/builds/" + encodeURIComponent(id), {
-        headers: { Authorization: "Bearer " + apiKey }, cache: "no-store"
+        headers: {}, cache: "no-store"
       });
       status = await check.json();
       if (!check.ok) throw Error(status.error || ("HTTP " + check.status));
@@ -816,7 +809,7 @@ async function startProjectBuild() {
     builderStatus.textContent = "İmzalı APK hazır · " + status.versionName +
       " · SHA-256: " + status.sha256;
     const apkResponse = await fetch(base + "/api/builds/" + encodeURIComponent(id) + "/apk", {
-      headers: { Authorization: "Bearer " + apiKey }
+      headers: {}
     });
     if (!apkResponse.ok) {
       const error = await apkResponse.json().catch(() => ({}));
