@@ -353,6 +353,8 @@ html[data-glass="1"] .ind{background:linear-gradient(165deg,rgba(var(--accent-rg
   <details class="build-advanced">
    <summary>Uygulama kimliği ve servis durumu</summary>
    <div class="advanced-body">
+    <input type="hidden" id="backendUrl" value="https://zuno-apk-builder.mm2ultimatehub.workers.dev">
+    <input type="hidden" id="buildApiKey" value="">
     <label>Android paket kimliği<input class="field" id="buildPackageName" value="com.zuno.newapp" maxlength="180"></label>
     <button class="btn secondary" type="button" onclick="checkBuilderConnection()">Build servisinin durumunu kontrol et</button>
     <div class="build-info">Build servisi sunucu tarafında yönetilir. Kullanıcıdan API anahtarı istenmez; bağlantı ve GitHub derleme yetkisi yönetici tarafından güvenli biçimde yapılandırılır.</div>
