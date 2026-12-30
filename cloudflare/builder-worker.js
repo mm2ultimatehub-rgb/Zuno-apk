@@ -434,7 +434,7 @@ async function internalJob(request, env, id, suffix) {
       return json({ error: "APK signing certificate fingerprint is missing or invalid." }, 400);
     }
     if (metadata.packageName !== job.packageName || !Number.isSafeInteger(metadata.versionCode) ||
-        metadata.versionCode < 1 || !/^\\d+\\.\\d+\\.\\d+$/.test(metadata.versionName || "")) {
+        metadata.versionCode < 1 || !/^\d+\.\d+\.\d+$/.test(metadata.versionName || "")) {
       return json({ error: "APK package/version metadata does not match the build job." }, 400);
     }
     const appVersionKey = "apps/" + job.packageHash + "/version.json";
