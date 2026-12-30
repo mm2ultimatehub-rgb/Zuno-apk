@@ -425,8 +425,22 @@ async function internalJob(request, env, id, suffix) {
       return json({ error: "APK 1 KiB–24 MiB arasında olmalı (Workers KV sınırı)." }, 413);
     }
     if (!/^[a-f0-9]{64}$/i.test(metadata.sha256 || "")) return json({ error: "APK checksum missing." }, 400);
-    if (metadata.packageName !== job.packageName || !Number.isSafeInteger(metadata.versionCode) || !metadata.versionName) {
+    if (!/^[a-f0-9]{64}$/i.test(metadata.certificateSha256 || "")) {
+      return json({ error: "APK signing certificate fingerprint is missing or invalid." }, 400);
+    }
+    if (metadata.packageName !== job.packageName || !Number.isSafeInteger(metadata.versionCode) ||
+        metadata.versionCode < 1 || !/^\\d+\\.\\d+\\.\\d+$/.test(metadata.versionName || "")) {
       return json({ error: "APK package/version metadata does not match the build job." }, 400);
+    }
+    const appVersionKey = "apps/" + job.packageHash + "/version.json";
+    const previousVersionObject = await env.BUILDS.get(appVersionKey);
+    const previousVersion = previousVersionObject ? JSON.parse(previousVersionObject) : null;
+    if (previousVersion && metadata.versionCode <= Number(previousVersion.versionCode || 0)) {
+      return json({ error: "APK versionCode must be greater than the last stored version." }, 409);
+    }
+    if (previousVersion?.certificateSha256 &&
+        previousVersion.certificateSha256.toLowerCase() !== metadata.certificateSha256.toLowerCase()) {
+      return json({ error: "APK signing certificate changed for this package." }, 409);
     }
     const actualDigest = await crypto.subtle.digest("SHA-256", apk);
     const actualSha256 = Array.from(new Uint8Array(actualDigest)).map(value => value.toString(16).padStart(2, "0")).join("");
@@ -435,6 +449,11 @@ async function internalJob(request, env, id, suffix) {
     }
 
     await env.BUILDS.put("jobs/" + id + "/app-release.apk", apk, { expirationTtl: 7 * 24 * 60 * 60 });
+    await env.BUILDS.put(appVersionKey, JSON.stringify({
+      versionCode: metadata.versionCode,
+      versionName: metadata.versionName,
+      certificateSha256: metadata.certificateSha256.toLowerCase()
+    }));
     job.status = "succeeded";
     job.versionName = metadata.versionName;
     job.versionCode = metadata.versionCode;
