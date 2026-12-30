@@ -529,11 +529,8 @@ async function main() {
     });
 
     appendLog("\nİmzalı APK hazır: " + fileName + "\nSHA-256: " + digest + "\n");
-    await updateStatus("succeeded", {
-      versionName: nextVersion.versionName,
-      versionCode: nextVersion.versionCode,
-      logs: logs.join("")
-    });
+    // The Worker marks this job succeeded only after it stores and validates the APK
+    // and persists the corresponding version record. Do not issue a second KV write here.
   } catch (error) {
     stopProgressHeartbeat();
     appendLog("\nBUILD FAILED: " + (error?.stack || error?.message || String(error)) + "\n");

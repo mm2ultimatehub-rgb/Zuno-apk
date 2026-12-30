@@ -50,6 +50,8 @@ jobs:
           javac builder-api/GenerateIcons.java
       - name: Test APK metadata and signer parsing
         run: npm --prefix builder-api test
+      - name: Test Worker artifact and version-state invariants
+        run: node --test cloudflare/builder-worker.test.mjs
       - name: Audit production dependencies
         run: npm --prefix builder-api audit --omit=dev --audit-level=high
 

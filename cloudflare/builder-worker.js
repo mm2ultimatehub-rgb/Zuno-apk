@@ -396,7 +396,12 @@ async function internalJob(request, env, id, suffix) {
 
   if (request.method === "PATCH" && suffix === "/status") {
     const update = await request.json();
-    const allowed = new Set(["queued", "running", "succeeded", "failed"]);
+    // Only the validated APK upload endpoint may transition a job to succeeded.
+    // This prevents a runner status heartbeat from claiming success without a stored APK.
+    if (update.status === "succeeded") {
+      return json({ error: "A job can only succeed after a validated APK has been stored." }, 409);
+    }
+    const allowed = new Set(["queued", "running", "failed"]);
     if (update.status && !allowed.has(update.status)) return json({ error: "Invalid status." }, 400);
     if (update.status) job.status = update.status;
     if (update.logs) job.logs = String(update.logs).slice(-20000);
@@ -503,25 +508,6 @@ async function internalApp(request, env, packageHash, suffix) {
     const object = await env.BUILDS.get("apps/" + packageHash + "/version.json");
     return object ? json(JSON.parse(object))
       : json({ versionCode: 0, versionName: "0.0.0", certificateSha256: null });
-  }
-
-  if (request.method === "PUT" && suffix === "/version") {
-    const body = await request.json();
-    if (!Number.isSafeInteger(body.versionCode) || body.versionCode < 1 ||
-        typeof body.versionName !== "string" || !/^\d+\.\d+\.\d+$/.test(body.versionName) ||
-        !/^[a-f0-9]{64}$/i.test(body.certificateSha256 || "")) {
-      return json({ error: "Version or signing metadata invalid." }, 400);
-    }
-    const current = await env.BUILDS.get("apps/" + packageHash + "/version.json");
-    if (current) {
-      const previous = JSON.parse(current);
-      if (body.versionCode <= Number(previous.versionCode || 0)) return json({ error: "versionCode must increase." }, 409);
-      if (previous.certificateSha256 && previous.certificateSha256 !== body.certificateSha256) {
-        return json({ error: "Signing certificate changed for this package." }, 409);
-      }
-    }
-    await env.BUILDS.put("apps/" + packageHash + "/version.json", JSON.stringify(body));
-    return json({ ok: true });
   }
 
   return json({ error: "Unsupported internal app operation." }, 404);
