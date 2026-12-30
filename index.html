@@ -706,6 +706,26 @@ async function startProjectBuild() {
   };
 
   button.disabled = true;
+  button.textContent = "Servis denetleniyor…";
+  builderStatus.textContent = "Build sunucusunun hazır olup olmadığı kontrol ediliyor…";
+  try {
+    const healthResponse = await fetch(base + "/health", { cache: "no-store" });
+    const health = await healthResponse.json();
+    if (!healthResponse.ok || !health.ok) {
+      const missing = [
+        !health.storageConfigured && "Workers KV",
+        !health.githubDispatchConfigured && "GitHub Actions erişimi",
+        !health.accessConfigured && "sunucu erişim güvenliği"
+      ].filter(Boolean);
+      throw new Error("Build sunucusu henüz yönetici tarafından tamamlanmamış: " + (missing.join(", ") || "servis yapılandırması") + ". Dosyaların yüklenmedi; yönetici kurulumu tamamlanmalı.");
+    }
+  } catch (error) {
+    builderStatus.textContent = "Build servisi hazır değil.";
+    buildLog.textContent = "APK oluşturma başlatılmadı. " + (error.message || error);
+    button.disabled = false;
+    button.textContent = "İmzalı APK oluştur";
+    return;
+  }
   button.textContent = "Hazırlanıyor…";
   builderStatus.textContent = "Kaynak dosyalar güvenli biçimde hazırlanıyor…";
   buildLog.textContent = "Proje arşivi hazırlanıyor…";
