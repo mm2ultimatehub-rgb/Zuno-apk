@@ -509,16 +509,6 @@ async function main() {
 
     const digest = await sha256File(apkPath);
     const fileName = job.appName.replace(/[^a-zA-Z0-9._-]+/g, "-") + "-" + nextVersion.versionName + ".apk";
-    await gateway("/internal/apps/" + packageHash + "/version", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        versionCode: nextVersion.versionCode,
-        versionName: nextVersion.versionName,
-        certificateSha256: apkCertificate
-      })
-    });
-
     appendLog("APK imzası, paket kimliği ve sürüm bilgileri doğrulandı. APK güvenli depoya gönderiliyor...\n");
     const apkBytes = await fsp.readFile(apkPath);
     const metadata = Buffer.from(JSON.stringify({
