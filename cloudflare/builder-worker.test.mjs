@@ -126,7 +126,6 @@ async function submitResult(store, overrides = {}) {
 }
 
 before(async () => {
-  globalThis.crypto = webcrypto;
   keyPair = await webcrypto.subtle.generateKey(
     {
       name: "RSASSA-PKCS1-v1_5",
